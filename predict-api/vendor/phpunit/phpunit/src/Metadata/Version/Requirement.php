@@ -17,17 +17,19 @@ use PHPUnit\Util\InvalidVersionOperatorException;
 use PHPUnit\Util\VersionComparisonOperator;
 
 /**
- * @psalm-immutable
+ * @immutable
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
-abstract class Requirement
+abstract readonly class Requirement
 {
-    private const VERSION_COMPARISON = '/(?P<operator>[<>=!]{0,2})\s*(?P<version>[\d\.-]+(dev|(RC|alpha|beta)[\d\.])?)[ \t]*\r?$/m';
+    private const string VERSION_COMPARISON = "/(?P<operator>!=|<|<=|<>|=|==|>|>=)?\s*(?P<version>[\d\.-]+(dev|(RC|alpha|beta)[\d\.])?)[ \t]*\r?$/m";
 
     /**
      * @throws InvalidVersionOperatorException
      * @throws InvalidVersionRequirementException
+     *
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
      */
     public static function from(string $versionRequirement): self
     {
@@ -38,11 +40,11 @@ abstract class Requirement
                 ),
             );
         } catch (UnsupportedVersionConstraintException) {
-            if (preg_match(self::VERSION_COMPARISON, $versionRequirement, $matches)) {
+            if (preg_match(self::VERSION_COMPARISON, $versionRequirement, $matches) > 0) {
                 return new ComparisonRequirement(
                     $matches['version'],
                     new VersionComparisonOperator(
-                        !empty($matches['operator']) ? $matches['operator'] : '>=',
+                        $matches['operator'] !== '' ? $matches['operator'] : '>=',
                     ),
                 );
             }

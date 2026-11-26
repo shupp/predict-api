@@ -16,19 +16,21 @@ use IteratorAggregate;
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  *
- * @psalm-immutable
+ * @immutable
  *
- * @template-implements IteratorAggregate<int, Directory>
+ * @template-implements IteratorAggregate<non-negative-int, Directory>
  */
-final class DirectoryCollection implements Countable, IteratorAggregate
+final readonly class DirectoryCollection implements Countable, IteratorAggregate
 {
     /**
-     * @psalm-var list<Directory>
+     * @var list<Directory>
      */
-    private readonly array $directories;
+    private array $directories;
 
     /**
-     * @psalm-param list<Directory> $directories
+     * @param list<Directory> $directories
+     *
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
      */
     public static function fromArray(array $directories): self
     {
@@ -41,7 +43,7 @@ final class DirectoryCollection implements Countable, IteratorAggregate
     }
 
     /**
-     * @psalm-return list<Directory>
+     * @return list<Directory>
      */
     public function asArray(): array
     {

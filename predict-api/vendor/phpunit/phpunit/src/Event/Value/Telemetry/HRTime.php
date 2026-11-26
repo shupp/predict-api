@@ -13,17 +13,22 @@ use function sprintf;
 use PHPUnit\Event\InvalidArgumentException;
 
 /**
- * @psalm-immutable
+ * @immutable
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
-final class HRTime
+final readonly class HRTime
 {
-    private readonly int $seconds;
-    private readonly int $nanoseconds;
+    /** @var non-negative-int */
+    private int $seconds;
+
+    /** @var non-negative-int */
+    private int $nanoseconds;
 
     /**
      * @throws InvalidArgumentException
+     *
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
      */
     public static function fromSecondsAndNanoseconds(int $seconds, int $nanoseconds): self
     {
@@ -56,9 +61,6 @@ final class HRTime
         return $this->nanoseconds;
     }
 
-    /**
-     * @throws InvalidArgumentException
-     */
     public function duration(self $start): Duration
     {
         $seconds     = $this->seconds - $start->seconds();
@@ -71,7 +73,7 @@ final class HRTime
         }
 
         if ($seconds < 0) {
-            throw new InvalidArgumentException('Start needs to be smaller.');
+            return Duration::fromSecondsAndNanoseconds(0, 0);
         }
 
         return Duration::fromSecondsAndNanoseconds(
@@ -81,6 +83,8 @@ final class HRTime
     }
 
     /**
+     * @phpstan-assert non-negative-int $value
+     *
      * @throws InvalidArgumentException
      */
     private function ensureNotNegative(int $value, string $type): void

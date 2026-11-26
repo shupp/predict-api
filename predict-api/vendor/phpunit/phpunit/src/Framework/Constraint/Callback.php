@@ -9,20 +9,24 @@
  */
 namespace PHPUnit\Framework\Constraint;
 
+use function is_array;
+use Closure;
+use ReflectionFunction;
+
 /**
- * @psalm-template CallbackInput of mixed
+ * @template CallbackInput of mixed
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
 final class Callback extends Constraint
 {
     /**
-     * @psalm-var callable(CallbackInput $input): bool
+     * @var callable(CallbackInput): bool
      */
     private readonly mixed $callback;
 
     /**
-     * @psalm-param callable(CallbackInput $input): bool $callback
+     * @param callable(CallbackInput $input): bool $callback
      */
     public function __construct(callable $callback)
     {
@@ -37,14 +41,31 @@ final class Callback extends Constraint
         return 'is accepted by specified callback';
     }
 
+    public function isVariadic(): bool
+    {
+        return new ReflectionFunction(Closure::fromCallable($this->callback))->isVariadic();
+    }
+
+    /**
+     * Returns the negated string representation of the constraint.
+     */
+    protected function negatedToString(): string
+    {
+        return 'is not accepted by specified callback';
+    }
+
     /**
      * Evaluates the constraint for parameter $value. Returns true if the
      * constraint is met, false otherwise.
      *
-     * @psalm-param CallbackInput $other
+     * @param CallbackInput $other
      */
     protected function matches(mixed $other): bool
     {
+        if ($this->isVariadic() && is_array($other)) {
+            return ($this->callback)(...$other);
+        }
+
         return ($this->callback)($other);
     }
 }

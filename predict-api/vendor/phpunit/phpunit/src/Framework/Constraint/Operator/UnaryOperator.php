@@ -48,13 +48,7 @@ abstract class UnaryOperator extends Operator
             return $this->operator() . '( ' . $constraint->toString() . ' )';
         }
 
-        $string = $constraint->toStringInContext($this, 0);
-
-        if ($string === '') {
-            return $this->transformString($constraint->toString());
-        }
-
-        return $string;
+        return $this->operandToString($constraint);
     }
 
     /**
@@ -85,6 +79,30 @@ abstract class UnaryOperator extends Operator
             return $this->operator() . '( ' . $constraint->failureDescription($other) . ' )';
         }
 
+        return $this->operandFailureDescription($constraint, $other);
+    }
+
+    /**
+     * Returns the string representation of $constraint in context of this
+     * operator.
+     */
+    protected function operandToString(Constraint $constraint): string
+    {
+        $string = $constraint->toStringInContext($this, 0);
+
+        if ($string === '') {
+            return $this->transformString($constraint->toString());
+        }
+
+        return $string;
+    }
+
+    /**
+     * Returns the failure description of $constraint in context of this
+     * operator.
+     */
+    protected function operandFailureDescription(Constraint $constraint, mixed $other): string
+    {
         $string = $constraint->failureDescriptionInContext($this, 0, $other);
 
         if ($string === '') {
@@ -95,7 +113,7 @@ abstract class UnaryOperator extends Operator
     }
 
     /**
-     * Transforms string returned by the memeber constraint's toString() or
+     * Transforms string returned by the member constraint's toString() or
      * failureDescription() such that it reflects constraint's participation in
      * this expression.
      *

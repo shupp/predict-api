@@ -9,22 +9,29 @@
  */
 namespace PHPUnit\Metadata;
 
-use function count;
+use function assert;
 use Iterator;
 
 /**
- * @template-implements Iterator<int, Metadata>
+ * @template-implements Iterator<non-negative-int, Metadata>
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
 final class MetadataCollectionIterator implements Iterator
 {
     /**
-     * @psalm-var list<Metadata>
+     * @var list<Metadata>
      */
     private readonly array $metadata;
+
+    /**
+     * @var non-negative-int
+     */
     private int $position = 0;
 
+    /**
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
+     */
     public function __construct(MetadataCollection $metadata)
     {
         $this->metadata = $metadata->asArray();
@@ -37,9 +44,12 @@ final class MetadataCollectionIterator implements Iterator
 
     public function valid(): bool
     {
-        return $this->position < count($this->metadata);
+        return isset($this->metadata[$this->position]);
     }
 
+    /**
+     * @return non-negative-int
+     */
     public function key(): int
     {
         return $this->position;
@@ -47,6 +57,8 @@ final class MetadataCollectionIterator implements Iterator
 
     public function current(): Metadata
     {
+        assert(isset($this->metadata[$this->position]));
+
         return $this->metadata[$this->position];
     }
 

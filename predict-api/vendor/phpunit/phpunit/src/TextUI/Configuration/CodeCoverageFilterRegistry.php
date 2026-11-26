@@ -17,6 +17,8 @@ use SebastianBergmann\CodeCoverage\Filter;
  * CLI options and XML configuration are static within a single PHPUnit process.
  * It is therefore okay to use a Singleton registry here.
  *
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
 final class CodeCoverageFilterRegistry
@@ -34,6 +36,9 @@ final class CodeCoverageFilterRegistry
         return self::$instance;
     }
 
+    /**
+     * @codeCoverageIgnore
+     */
     public function get(): Filter
     {
         assert($this->filter !== null);
@@ -41,25 +46,31 @@ final class CodeCoverageFilterRegistry
         return $this->filter;
     }
 
-    public function init(Configuration $configuration): void
+    /**
+     * @codeCoverageIgnore
+     */
+    public function init(Configuration $configuration, bool $force = false): void
     {
-        if (!$configuration->hasCoverageReport()) {
+        if (!$configuration->hasCoverageReport() && !$force) {
             return;
         }
 
-        if ($this->configured) {
+        if ($this->configured && !$force) {
             return;
         }
 
         $this->filter = new Filter;
 
         if ($configuration->source()->notEmpty()) {
-            $this->filter->includeFiles(array_keys((new SourceMapper)->map($configuration->source())));
+            $this->filter->includeFiles(array_keys((new SourceMapper)->mapForCodeCoverage($configuration->source())));
 
             $this->configured = true;
         }
     }
 
+    /**
+     * @codeCoverageIgnore
+     */
     public function configured(): bool
     {
         return $this->configured;

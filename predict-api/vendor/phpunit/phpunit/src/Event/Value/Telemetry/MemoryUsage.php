@@ -10,14 +10,17 @@
 namespace PHPUnit\Event\Telemetry;
 
 /**
- * @psalm-immutable
+ * @immutable
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
-final class MemoryUsage
+final readonly class MemoryUsage
 {
-    private readonly int $bytes;
+    private int $bytes;
 
+    /**
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
+     */
     public static function fromBytes(int $bytes): self
     {
         return new self($bytes);

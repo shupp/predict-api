@@ -11,6 +11,7 @@ namespace PHPUnit\Framework\Constraint;
 
 use function is_array;
 use function sprintf;
+use PHPUnit\Util\Exporter;
 
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
@@ -29,7 +30,15 @@ abstract class TraversableContains extends Constraint
      */
     public function toString(): string
     {
-        return 'contains ' . $this->exporter()->export($this->value);
+        return 'contains ' . Exporter::export($this->value);
+    }
+
+    /**
+     * Returns the negated string representation of the constraint.
+     */
+    protected function negatedToString(): string
+    {
+        return 'does not contain ' . Exporter::export($this->value);
     }
 
     /**
@@ -44,6 +53,15 @@ abstract class TraversableContains extends Constraint
             '%s %s',
             is_array($other) ? 'an array' : 'a traversable',
             $this->toString(),
+        );
+    }
+
+    protected function negatedFailureDescription(mixed $other): string
+    {
+        return sprintf(
+            '%s %s',
+            is_array($other) ? 'an array' : 'a traversable',
+            $this->negatedToString(),
         );
     }
 

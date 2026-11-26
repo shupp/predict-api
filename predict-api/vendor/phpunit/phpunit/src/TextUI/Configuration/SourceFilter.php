@@ -9,15 +9,43 @@
  */
 namespace PHPUnit\TextUI\Configuration;
 
+use SebastianBergmann\FileFilter\Filter;
+
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
 final class SourceFilter
 {
-    public function includes(Source $source, string $path): bool
-    {
-        $files = (new SourceMapper)->map($source);
+    private static ?self $instance = null;
+    private readonly Filter $filter;
 
-        return isset($files[$path]);
+    public static function instance(): self
+    {
+        if (self::$instance !== null) {
+            return self::$instance;
+        }
+
+        self::$instance = new self(
+            (new FileFilterMapper)->map(
+                Registry::get()->source(),
+            ),
+        );
+
+        return self::$instance;
+    }
+
+    public function __construct(Filter $filter)
+    {
+        $this->filter = $filter;
+    }
+
+    /**
+     * @param non-empty-string $path
+     */
+    public function includes(string $path): bool
+    {
+        return $this->filter->accepts($path);
     }
 }

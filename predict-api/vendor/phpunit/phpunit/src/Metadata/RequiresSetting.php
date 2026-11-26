@@ -10,16 +10,27 @@
 namespace PHPUnit\Metadata;
 
 /**
- * @psalm-immutable
+ * @immutable
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
-final class RequiresSetting extends Metadata
+final readonly class RequiresSetting extends Metadata
 {
-    private readonly string $setting;
-    private readonly string $value;
+    /**
+     * @var non-empty-string
+     */
+    private string $setting;
 
-    protected function __construct(int $level, string $setting, string $value)
+    /**
+     * @var non-empty-string
+     */
+    private string $value;
+
+    /**
+     * @param non-empty-string $setting
+     * @param non-empty-string $value
+     */
+    protected function __construct(Level $level, string $setting, string $value)
     {
         parent::__construct($level);
 
@@ -27,16 +38,22 @@ final class RequiresSetting extends Metadata
         $this->value   = $value;
     }
 
-    public function isRequiresSetting(): bool
+    public function isRequiresSetting(): true
     {
         return true;
     }
 
+    /**
+     * @return non-empty-string
+     */
     public function setting(): string
     {
         return $this->setting;
     }
 
+    /**
+     * @return non-empty-string
+     */
     public function value(): string
     {
         return $this->value;

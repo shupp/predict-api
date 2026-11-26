@@ -2,88 +2,89 @@
 
 All notable changes are documented in this file using the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
 
-## [5.0.0] - 2023-02-03
-
-### Changed
-
-* [#42](https://github.com/sebastianbergmann/exporter/pull/42): Improve export of enumerations
-
-### Removed
-
-* This component is no longer supported on PHP 7.3, PHP 7.4 and PHP 8.0
-
-## [4.0.5] - 2022-09-14
+## [8.2.1] - 2026-08-07
 
 ### Fixed
 
-* [#47](https://github.com/sebastianbergmann/exporter/pull/47): Fix `float` export precision
+* Removed `"minimum-stability": "dev"` from `composer.json`
 
-## [4.0.4] - 2021-11-11
-
-### Changed
-
-* [#37](https://github.com/sebastianbergmann/exporter/pull/37): Improve export of closed resources
-
-## [4.0.3] - 2020-09-28
-
-### Changed
-
-* Changed PHP version constraint in `composer.json` from `^7.3 || ^8.0` to `>=7.3`
-
-## [4.0.2] - 2020-06-26
+## [8.2.0] - 2026-08-07
 
 ### Added
 
-* This component is now supported on PHP 8
+* `ObjectExporter` interface, `ObjectExporterChain`, and `ExportContext` for customizing how objects are exported (an object exporter can be passed to `Exporter`'s constructor and is consulted before the default representation of an object is used)
+* `Exporter::shortenedExport()` and `Exporter::shortenedRecursiveExport()` use the representation provided by an object exporter as well; it is collapsed to a single line and shortened when it is longer than the configured maximum length
+* `Exporter::hasCustomRepresentationFor()` for checking whether an object exporter provides the representation for an object
 
-## [4.0.1] - 2020-06-15
-
-### Changed
-
-* Tests etc. are now ignored for archive exports
-
-## [4.0.0] - 2020-02-07
-
-### Removed
-
-* This component is no longer supported on PHP 7.0, PHP 7.1, and PHP 7.2
-
-## [3.1.5] - 2022-09-14
+## [8.1.1] - 2026-07-13
 
 ### Fixed
 
-* [#47](https://github.com/sebastianbergmann/exporter/pull/47): Fix `float` export precision
+* A lone `\n` (LF) followed by a lone `\r` (CR) was incorrectly treated as a single `\n\r` line ending when exporting a string; these are now treated as two separate line endings
 
-## [3.1.4] - 2021-11-11
-
-### Changed
-
-* [#38](https://github.com/sebastianbergmann/exporter/pull/38): Improve export of closed resources
-
-## [3.1.3] - 2020-11-30
+## [8.1.0] - 2026-05-21
 
 ### Changed
 
-* Changed PHP version constraint in `composer.json` from `^7.0` to `>=7.0`
+* [#57](https://github.com/sebastianbergmann/exporter/issues/57): Preserve `SplObjectStorage` iterator position instead of resetting to first element
+* [#91](https://github.com/sebastianbergmann/exporter/pull/91): Make binary string output readable for mostly-printable values
 
-## [3.1.2] - 2019-09-14
+## [8.0.3] - 2026-05-20
 
 ### Fixed
 
-* [#29](https://github.com/sebastianbergmann/exporter/pull/29): Second parameter for `str_repeat()` must be an integer
+* [#90](https://github.com/sebastianbergmann/exporter/issues/90): `Exporter::toArray()` silently drops a private property that is redeclared in a derived class
+
+## [8.0.2] - 2026-04-15
+
+* [#74](https://github.com/sebastianbergmann/exporter/pull/74): Int cast warning when exporting large floats
+
+## [8.0.1] - 2026-04-10
+
+### Changed
+
+* Explicitly handle `NAN`, `INF`, and `-INF` in `exportFloat()`
+
+## [8.0.0] - 2026-02-06
 
 ### Removed
 
-* Remove HHVM-specific code that is no longer needed
+* This component is no longer supported on PHP 8.3
 
-[5.0.0]: https://github.com/sebastianbergmann/exporter/compare/4.0.5...5.0.0
-[4.0.5]: https://github.com/sebastianbergmann/exporter/compare/4.0.4...4.0.5
-[4.0.4]: https://github.com/sebastianbergmann/exporter/compare/4.0.3...4.0.4
-[4.0.3]: https://github.com/sebastianbergmann/exporter/compare/4.0.2...4.0.3
-[4.0.2]: https://github.com/sebastianbergmann/exporter/compare/4.0.1...4.0.2
-[4.0.1]: https://github.com/sebastianbergmann/exporter/compare/4.0.0...4.0.1
-[4.0.0]: https://github.com/sebastianbergmann/exporter/compare/3.1.2...4.0.0
-[3.1.5]: https://github.com/sebastianbergmann/exporter/compare/3.1.4...3.1.5
-[3.1.4]: https://github.com/sebastianbergmann/exporter/compare/3.1.3...3.1.4
-[3.1.3]: https://github.com/sebastianbergmann/exporter/compare/3.1.2...3.1.3
-[3.1.2]: https://github.com/sebastianbergmann/exporter/compare/3.1.1...3.1.2
+## [7.0.3] - 2026-05-20
+
+### Fixed
+
+* [#90](https://github.com/sebastianbergmann/exporter/issues/90): `Exporter::toArray()` silently drops a private property that is redeclared in a derived class
+
+## [7.0.2] - 2025-09-24
+
+### Changed
+
+* Suppress `unexpected NAN value was coerced to string` warning triggered on PHP 8.5
+
+## [7.0.1] - 2025-09-22
+
+### Changed
+
+* Suppress `not representable as an int, cast occurred` warning triggered on PHP 8.5
+
+## [7.0.0] - 2025-02-07
+
+### Removed
+
+* This component is no longer supported on PHP 8.2
+
+[8.2.1]: https://github.com/sebastianbergmann/exporter/compare/8.2.0...8.2.1
+[8.2.0]: https://github.com/sebastianbergmann/exporter/compare/8.1.1...8.2.0
+[8.1.1]: https://github.com/sebastianbergmann/exporter/compare/8.1.0...8.1.1
+[8.1.0]: https://github.com/sebastianbergmann/exporter/compare/8.0.3...8.1.0
+[8.0.3]: https://github.com/sebastianbergmann/exporter/compare/8.0.2...8.0.3
+[8.0.2]: https://github.com/sebastianbergmann/exporter/compare/8.0.1...8.0.2
+[8.0.1]: https://github.com/sebastianbergmann/exporter/compare/8.0.0...8.0.1
+[8.0.0]: https://github.com/sebastianbergmann/exporter/compare/7.0...8.0.0
+[7.0.3]: https://github.com/sebastianbergmann/exporter/compare/7.0.2...7.0
+[7.0.3]: https://github.com/sebastianbergmann/exporter/compare/7.0.2...7.0.3
+[7.0.2]: https://github.com/sebastianbergmann/exporter/compare/7.0.1...7.0.2
+[7.0.1]: https://github.com/sebastianbergmann/exporter/compare/7.0.0...7.0.1
+[7.0.0]: https://github.com/sebastianbergmann/exporter/compare/6.3...7.0.0

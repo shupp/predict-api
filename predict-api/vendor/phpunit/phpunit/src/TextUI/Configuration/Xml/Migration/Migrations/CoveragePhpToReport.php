@@ -9,12 +9,15 @@
  */
 namespace PHPUnit\TextUI\XmlConfiguration;
 
+use function assert;
 use DOMElement;
 
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
-final class CoveragePhpToReport extends LogToReportMigration
+final readonly class CoveragePhpToReport extends LogToReportMigration
 {
     protected function forType(): string
     {
@@ -23,7 +26,11 @@ final class CoveragePhpToReport extends LogToReportMigration
 
     protected function toReportFormat(DOMElement $logNode): DOMElement
     {
-        $php = $logNode->ownerDocument->createElement('php');
+        $ownerDocument = $logNode->ownerDocument;
+
+        assert($ownerDocument !== null);
+
+        $php = $ownerDocument->createElement('php');
         $php->setAttribute('outputFile', $logNode->getAttribute('target'));
 
         return $php;

@@ -14,19 +14,21 @@ use IteratorAggregate;
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  *
- * @psalm-immutable
+ * @immutable
  *
- * @template-implements IteratorAggregate<int, Group>
+ * @template-implements IteratorAggregate<non-negative-int, Group>
+ *
+ * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
-final class GroupCollection implements IteratorAggregate
+final readonly class GroupCollection implements IteratorAggregate
 {
     /**
-     * @psalm-var list<Group>
+     * @var list<Group>
      */
-    private readonly array $groups;
+    private array $groups;
 
     /**
-     * @psalm-param list<Group> $groups
+     * @param list<Group> $groups
      */
     public static function fromArray(array $groups): self
     {
@@ -39,7 +41,7 @@ final class GroupCollection implements IteratorAggregate
     }
 
     /**
-     * @psalm-return list<Group>
+     * @return list<Group>
      */
     public function asArray(): array
     {
@@ -47,7 +49,7 @@ final class GroupCollection implements IteratorAggregate
     }
 
     /**
-     * @psalm-return list<string>
+     * @return list<non-empty-string>
      */
     public function asArrayOfStrings(): array
     {
@@ -62,7 +64,7 @@ final class GroupCollection implements IteratorAggregate
 
     public function isEmpty(): bool
     {
-        return empty($this->groups);
+        return $this->groups === [];
     }
 
     public function getIterator(): GroupCollectionIterator

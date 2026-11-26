@@ -13,11 +13,13 @@ use function is_file;
 use SebastianBergmann\CodeCoverage\InvalidArgumentException;
 
 /**
- * @psalm-immutable
+ * @immutable
+ *
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for phpunit/php-code-coverage
  */
-final class CustomCssFile
+final readonly class CustomCssFile
 {
-    private readonly string $path;
+    private string $path;
 
     public static function default(): self
     {
@@ -31,7 +33,7 @@ final class CustomCssFile
     {
         if (!is_file($path)) {
             throw new InvalidArgumentException(
-                '$path does not exist'
+                '$path does not exist',
             );
         }
 

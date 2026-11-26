@@ -9,78 +9,134 @@
  */
 namespace PHPUnit\TextUI;
 
+use const FILE_IGNORE_NEW_LINES;
+use const FILE_SKIP_EMPTY_LINES;
 use function array_map;
+use function file;
 use PHPUnit\Event;
 use PHPUnit\Framework\TestSuite;
+use PHPUnit\Metadata\Api\Groups;
 use PHPUnit\Runner\Filter\Factory;
 use PHPUnit\TextUI\Configuration\Configuration;
 use PHPUnit\TextUI\Configuration\FilterNotConfiguredException;
 
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
-final class TestSuiteFilterProcessor
+final readonly class TestSuiteFilterProcessor
 {
-    private Factory $filterFactory;
+    private Event\Emitter $emitter;
 
-    public function __construct(Factory $factory = new Factory)
+    public function __construct(Event\Emitter $emitter)
     {
-        $this->filterFactory = $factory;
+        $this->emitter = $emitter;
     }
 
     /**
      * @throws Event\RuntimeException
      * @throws FilterNotConfiguredException
+     * @throws RuntimeException
      */
     public function process(Configuration $configuration, TestSuite $suite): void
     {
+        $factory = new Factory;
+
         if (!$configuration->hasFilter() &&
+            !$configuration->hasExcludeFilter() &&
+            !$configuration->hasTestIdFilterFile() &&
+            !$configuration->hasTestIdFilter() &&
             !$configuration->hasGroups() &&
             !$configuration->hasExcludeGroups() &&
             !$configuration->hasTestsCovering() &&
-            !$configuration->hasTestsUsing()) {
+            !$configuration->hasTestsUsing() &&
+            !$configuration->hasTestsRequiringPhpExtension()) {
             return;
         }
 
         if ($configuration->hasExcludeGroups()) {
-            $this->filterFactory->addExcludeGroupFilter(
+            $factory->addExcludeGroupFilter(
                 $configuration->excludeGroups(),
             );
         }
 
         if ($configuration->hasGroups()) {
-            $this->filterFactory->addIncludeGroupFilter(
+            $factory->addIncludeGroupFilter(
                 $configuration->groups(),
             );
         }
 
         if ($configuration->hasTestsCovering()) {
-            $this->filterFactory->addIncludeGroupFilter(
+            $factory->addIncludeGroupFilter(
                 array_map(
-                    static fn (string $name): string => '__phpunit_covers_' . $name,
+                    Groups::virtualGroupForCovers(...),
                     $configuration->testsCovering(),
                 ),
             );
         }
 
         if ($configuration->hasTestsUsing()) {
-            $this->filterFactory->addIncludeGroupFilter(
+            $factory->addIncludeGroupFilter(
                 array_map(
-                    static fn (string $name): string => '__phpunit_uses_' . $name,
+                    Groups::virtualGroupForUses(...),
                     $configuration->testsUsing(),
                 ),
             );
         }
 
-        if ($configuration->hasFilter()) {
-            $this->filterFactory->addNameFilter(
-                $configuration->filter(),
+        if ($configuration->hasTestsRequiringPhpExtension()) {
+            $factory->addIncludeGroupFilter(
+                array_map(
+                    Groups::virtualGroupForRequiredPhpExtension(...),
+                    $configuration->testsRequiringPhpExtension(),
+                ),
             );
         }
 
-        $suite->injectFilter($this->filterFactory);
+        if ($configuration->hasTestIdFilterFile()) {
+            $lines = @file($configuration->testIdFilterFile(), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
 
-        Event\Facade::emitter()->testSuiteFiltered(
+            if ($lines === false) {
+                throw new RuntimeException('Cannot read from ' . $configuration->testIdFilterFile());
+            }
+
+            $testIds = [];
+
+            foreach ($lines as $line) {
+                if ($line !== '') {
+                    $testIds[] = $line;
+                }
+            }
+
+            if ($testIds !== []) {
+                $factory->addTestIdFilter($testIds);
+            }
+        }
+
+        if ($configuration->hasTestIdFilter()) {
+            $factory->addTestIdFilter([$configuration->testIdFilter()]);
+        }
+
+        if ($configuration->hasExcludeFilter()) {
+            $excludeFilter = $configuration->excludeFilter();
+
+            if ($excludeFilter !== '') {
+                $factory->addExcludeNameFilter($excludeFilter);
+            }
+        }
+
+        if ($configuration->hasFilter()) {
+            $filter = $configuration->filter();
+
+            if ($filter !== '') {
+                $factory->addIncludeNameFilter($filter);
+            }
+        }
+
+        $suite->injectFilter($factory);
+
+        $this->emitter->testSuiteFiltered(
             Event\TestSuite\TestSuiteBuilder::from($suite),
         );
     }

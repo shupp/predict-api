@@ -14,9 +14,11 @@ use DOMDocument;
 use DOMElement;
 
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
-final class IntroduceCacheDirectoryAttribute implements Migration
+final readonly class IntroduceCacheDirectoryAttribute implements Migration
 {
     public function migrate(DOMDocument $document): void
     {
@@ -24,9 +26,11 @@ final class IntroduceCacheDirectoryAttribute implements Migration
 
         assert($root instanceof DOMElement);
 
+        // @codeCoverageIgnoreStart
         if ($root->hasAttribute('cacheDirectory')) {
             return;
         }
+        // @codeCoverageIgnoreEnd
 
         $root->setAttribute('cacheDirectory', '.phpunit.cache');
     }

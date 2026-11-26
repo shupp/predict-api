@@ -15,9 +15,11 @@ use DOMDocument;
 use DOMElement;
 
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
  */
-final class MoveWhitelistExcludesToCoverage implements Migration
+final readonly class MoveWhitelistExcludesToCoverage implements Migration
 {
     /**
      * @throws MigrationException
@@ -38,9 +40,11 @@ final class MoveWhitelistExcludesToCoverage implements Migration
 
         $coverage = $document->getElementsByTagName('coverage')->item(0);
 
+        // @codeCoverageIgnoreStart
         if (!$coverage instanceof DOMElement) {
             throw new MigrationException('Unexpected state - No coverage element');
         }
+        // @codeCoverageIgnoreEnd
 
         $targetExclude = $coverage->getElementsByTagName('exclude')->item(0);
 
@@ -54,16 +58,20 @@ final class MoveWhitelistExcludesToCoverage implements Migration
             assert($excludeNode instanceof DOMElement);
 
             foreach (SnapshotNodeList::fromNodeList($excludeNode->childNodes) as $child) {
+                // @codeCoverageIgnoreStart
                 if (!$child instanceof DOMElement || !in_array($child->nodeName, ['directory', 'file'], true)) {
                     continue;
                 }
+                // @codeCoverageIgnoreEnd
 
                 $targetExclude->appendChild($child);
             }
 
+            // @codeCoverageIgnoreStart
             if ($excludeNode->getElementsByTagName('*')->count() !== 0) {
                 throw new MigrationException('Dangling child elements in exclude found.');
             }
+            // @codeCoverageIgnoreEnd
 
             $whitelist->removeChild($excludeNode);
         }

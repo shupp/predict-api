@@ -10,23 +10,23 @@
 namespace PHPUnit\Metadata;
 
 /**
- * @psalm-immutable
+ * @immutable
  *
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  */
-final class DependsOnClass extends Metadata
+final readonly class DependsOnClass extends Metadata
 {
     /**
-     * @psalm-var class-string
+     * @var class-string
      */
-    private readonly string $className;
-    private readonly bool $deepClone;
-    private readonly bool $shallowClone;
+    private string $className;
+    private bool $deepClone;
+    private bool $shallowClone;
 
     /**
-     * @psalm-param class-string $className
+     * @param class-string $className
      */
-    protected function __construct(int $level, string $className, bool $deepClone, bool $shallowClone)
+    protected function __construct(Level $level, string $className, bool $deepClone, bool $shallowClone)
     {
         parent::__construct($level);
 
@@ -35,13 +35,13 @@ final class DependsOnClass extends Metadata
         $this->shallowClone = $shallowClone;
     }
 
-    public function isDependsOnClass(): bool
+    public function isDependsOnClass(): true
     {
         return true;
     }
 
     /**
-     * @psalm-return class-string
+     * @return class-string
      */
     public function className(): string
     {

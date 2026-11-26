@@ -9,32 +9,32 @@
  */
 namespace PHPUnit\TextUI\Configuration;
 
-use function count;
-use function iterator_count;
-use Countable;
+use function assert;
 use Iterator;
 
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
  *
- * @template-implements Iterator<int, TestSuite>
+ * @template-implements Iterator<non-negative-int, TestSuite>
  */
-final class TestSuiteCollectionIterator implements Countable, Iterator
+final class TestSuiteCollectionIterator implements Iterator
 {
     /**
-     * @psalm-var list<TestSuite>
+     * @var list<TestSuite>
      */
     private readonly array $testSuites;
+
+    /**
+     * @var non-negative-int
+     */
     private int $position = 0;
 
+    /**
+     * @internal This method is not covered by the backward compatibility promise for PHPUnit
+     */
     public function __construct(TestSuiteCollection $testSuites)
     {
         $this->testSuites = $testSuites->asArray();
-    }
-
-    public function count(): int
-    {
-        return iterator_count($this);
     }
 
     public function rewind(): void
@@ -44,9 +44,12 @@ final class TestSuiteCollectionIterator implements Countable, Iterator
 
     public function valid(): bool
     {
-        return $this->position < count($this->testSuites);
+        return isset($this->testSuites[$this->position]);
     }
 
+    /**
+     * @return non-negative-int
+     */
     public function key(): int
     {
         return $this->position;
@@ -54,6 +57,8 @@ final class TestSuiteCollectionIterator implements Countable, Iterator
 
     public function current(): TestSuite
     {
+        assert(isset($this->testSuites[$this->position]));
+
         return $this->testSuites[$this->position];
     }
 

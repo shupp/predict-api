@@ -19,7 +19,14 @@ use PHPUnit\Framework\UnknownClassOrInterfaceException;
  */
 final class IsInstanceOf extends Constraint
 {
+    /**
+     * @var class-string
+     */
     private readonly string $name;
+
+    /**
+     * @var 'class'|'interface'
+     */
     private readonly string $type;
 
     /**
@@ -51,6 +58,18 @@ final class IsInstanceOf extends Constraint
     }
 
     /**
+     * Returns the negated string representation of the constraint.
+     */
+    protected function negatedToString(): string
+    {
+        return sprintf(
+            'is not an instance of %s %s',
+            $this->type,
+            $this->name,
+        );
+    }
+
+    /**
      * Evaluates the constraint for parameter $other. Returns true if the
      * constraint is met, false otherwise.
      */
@@ -67,11 +86,11 @@ final class IsInstanceOf extends Constraint
      */
     protected function failureDescription(mixed $other): string
     {
-        return sprintf(
-            '%s is an instance of %s %s',
-            $this->exporter()->shortenedExport($other),
-            $this->type,
-            $this->name,
-        );
+        return $this->valueToTypeStringFragment($other) . $this->toString();
+    }
+
+    protected function negatedFailureDescription(mixed $other): string
+    {
+        return $this->valueToTypeStringFragment($other) . $this->negatedToString();
     }
 }

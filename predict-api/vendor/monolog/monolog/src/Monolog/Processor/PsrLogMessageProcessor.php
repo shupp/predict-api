@@ -57,24 +57,24 @@ class PsrLogMessageProcessor implements ProcessorInterface
                 continue;
             }
 
-            if (null === $val || is_scalar($val) || (is_object($val) && method_exists($val, "__toString"))) {
-                $replacements[$placeholder] = $val;
-            } elseif ($val instanceof \DateTimeInterface) {
-                if (null === $this->dateFormat && $val instanceof \Monolog\DateTimeImmutable) {
+            if ($val instanceof \DateTimeInterface) {
+                if (null === $this->dateFormat && method_exists($val, "__toString")) {
                     // handle monolog dates using __toString if no specific dateFormat was asked for
-                    // so that it follows the useMicroseconds flag
+                    // so that it follows the useMicroseconds flag, and other date classes the same way
                     $replacements[$placeholder] = (string) $val;
                 } else {
                     $replacements[$placeholder] = $val->format($this->dateFormat ?? static::SIMPLE_DATE);
                 }
+            } elseif (null === $val || \is_scalar($val) || (\is_object($val) && method_exists($val, "__toString"))) {
+                $replacements[$placeholder] = $val;
             } elseif ($val instanceof \UnitEnum) {
                 $replacements[$placeholder] = $val instanceof \BackedEnum ? $val->value : $val->name;
-            } elseif (is_object($val)) {
+            } elseif (\is_object($val)) {
                 $replacements[$placeholder] = '[object '.Utils::getClass($val).']';
-            } elseif (is_array($val)) {
+            } elseif (\is_array($val)) {
                 $replacements[$placeholder] = 'array'.Utils::jsonEncode($val, null, true);
             } else {
-                $replacements[$placeholder] = '['.gettype($val).']';
+                $replacements[$placeholder] = '['.\gettype($val).']';
             }
 
             if ($this->removeUsedContextFields) {

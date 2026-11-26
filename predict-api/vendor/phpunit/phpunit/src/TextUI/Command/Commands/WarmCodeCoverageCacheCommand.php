@@ -9,6 +9,7 @@
  */
 namespace PHPUnit\TextUI\Command;
 
+use const PHP_EOL;
 use function printf;
 use PHPUnit\TextUI\Configuration\CodeCoverageFilterRegistry;
 use PHPUnit\TextUI\Configuration\Configuration;
@@ -18,12 +19,16 @@ use SebastianBergmann\Timer\NoActiveTimerException;
 use SebastianBergmann\Timer\Timer;
 
 /**
+ * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+ *
  * @internal This class is not covered by the backward compatibility promise for PHPUnit
+ *
+ * @codeCoverageIgnore
  */
-final class WarmCodeCoverageCacheCommand implements Command
+final readonly class WarmCodeCoverageCacheCommand implements Command
 {
-    private readonly Configuration $configuration;
-    private readonly CodeCoverageFilterRegistry $codeCoverageFilterRegistry;
+    private Configuration $configuration;
+    private CodeCoverageFilterRegistry $codeCoverageFilterRegistry;
 
     public function __construct(Configuration $configuration, CodeCoverageFilterRegistry $codeCoverageFilterRegistry)
     {
@@ -44,7 +49,7 @@ final class WarmCodeCoverageCacheCommand implements Command
             );
         }
 
-        $this->codeCoverageFilterRegistry->init($this->configuration);
+        $this->codeCoverageFilterRegistry->init($this->configuration, true);
 
         if (!$this->codeCoverageFilterRegistry->configured()) {
             return Result::from(
@@ -58,7 +63,8 @@ final class WarmCodeCoverageCacheCommand implements Command
 
         print 'Warming cache for static analysis ... ';
 
-        (new CacheWarmer)->warmCache(
+        /** @phpstan-ignore new.internalClass,method.internalClass */
+        $statistics = (new CacheWarmer)->warmCache(
             $this->configuration->coverageCacheDirectory(),
             !$this->configuration->disableCodeCoverageIgnore(),
             $this->configuration->ignoreDeprecatedCodeUnitsFromCodeCoverage(),
@@ -66,9 +72,17 @@ final class WarmCodeCoverageCacheCommand implements Command
         );
 
         printf(
-            '[%s]%s',
+            '[%s]%s%s%d file%s processed, %d cache hit%s, %d cache miss%s%s',
             $timer->stop()->asString(),
-            \PHP_EOL,
+            PHP_EOL,
+            PHP_EOL,
+            $statistics['cacheHits'] + $statistics['cacheMisses'],
+            ($statistics['cacheHits'] + $statistics['cacheMisses']) !== 1 ? 's' : '',
+            $statistics['cacheHits'],
+            $statistics['cacheHits'] !== 1 ? 's' : '',
+            $statistics['cacheMisses'],
+            $statistics['cacheMisses'] !== 1 ? 'es' : '',
+            PHP_EOL,
         );
 
         return Result::from();

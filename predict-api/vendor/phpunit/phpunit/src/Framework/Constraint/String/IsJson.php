@@ -9,8 +9,16 @@
  */
 namespace PHPUnit\Framework\Constraint;
 
+use const JSON_ERROR_CTRL_CHAR;
+use const JSON_ERROR_DEPTH;
+use const JSON_ERROR_NONE;
+use const JSON_ERROR_STATE_MISMATCH;
+use const JSON_ERROR_SYNTAX;
+use const JSON_ERROR_UTF8;
+use function is_string;
 use function json_decode;
 use function json_last_error;
+use function json_validate;
 use function sprintf;
 
 /**
@@ -27,18 +35,24 @@ final class IsJson extends Constraint
     }
 
     /**
+     * Returns the negated string representation of the constraint.
+     */
+    protected function negatedToString(): string
+    {
+        return 'is not valid JSON';
+    }
+
+    /**
      * Evaluates the constraint for parameter $other. Returns true if the
      * constraint is met, false otherwise.
      */
     protected function matches(mixed $other): bool
     {
-        if ($other === '') {
+        if (!is_string($other) || $other === '') {
             return false;
         }
 
-        json_decode($other);
-
-        if (json_last_error()) {
+        if (!json_validate($other)) {
             return false;
         }
 
@@ -53,29 +67,55 @@ final class IsJson extends Constraint
      */
     protected function failureDescription(mixed $other): string
     {
+        if (!is_string($other)) {
+            return $this->valueToTypeStringFragment($other) . 'is valid JSON';
+        }
+
         if ($other === '') {
             return 'an empty string is valid JSON';
         }
 
-        json_decode($other);
-
         return sprintf(
-            '%s is valid JSON (%s)',
-            $this->exporter()->shortenedExport($other),
-            $this->determineJsonError(json_last_error()),
+            'a string is valid JSON (%s)',
+            $this->determineJsonError($other),
         );
     }
 
-    private function determineJsonError(int $error): string
+    /**
+     * When this constraint is negated, the failure only occurs for a value
+     * that *is* valid JSON, so the parse-error detail that the affirmative
+     * description carries is not applicable here.
+     */
+    protected function negatedFailureDescription(mixed $other): string
     {
-        return match ($error) {
-            JSON_ERROR_NONE           => '',
+        // LogicalNot(IsJson) only fails when IsJson succeeds, which requires
+        // $other to be a non-empty string. The defensive branches below are
+        // therefore unreachable through the regular API.
+        // @codeCoverageIgnoreStart
+        if (!is_string($other)) {
+            return $this->valueToTypeStringFragment($other) . 'is not valid JSON';
+        }
+
+        if ($other === '') {
+            return 'an empty string is not valid JSON';
+        }
+        // @codeCoverageIgnoreEnd
+
+        return 'a string is not valid JSON';
+    }
+
+    private function determineJsonError(string $json): string
+    {
+        json_decode($json);
+
+        return match (json_last_error()) {
+            JSON_ERROR_NONE           => '', // @codeCoverageIgnore
             JSON_ERROR_DEPTH          => 'Maximum stack depth exceeded',
-            JSON_ERROR_STATE_MISMATCH => 'Underflow or the modes mismatch',
+            JSON_ERROR_STATE_MISMATCH => 'Underflow or the modes mismatch', // @codeCoverageIgnore
             JSON_ERROR_CTRL_CHAR      => 'Unexpected control character found',
             JSON_ERROR_SYNTAX         => 'Syntax error, malformed JSON',
             JSON_ERROR_UTF8           => 'Malformed UTF-8 characters, possibly incorrectly encoded',
-            default                   => 'Unknown error',
+            default                   => 'Unknown error', // @codeCoverageIgnore
         };
     }
 }
