@@ -17,7 +17,7 @@ class ApiController extends Controller
         '25544' => array(
             'name'          => 'iss',
             'id'            => 25544,
-            'tleUrl'        => 'http://www.celestrak.com/NORAD/elements/stations.txt',
+            'tleUrl'        => 'http://www.celestrak.com/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE',
             'tleArchiveUrl' => 'http://www.celestrak.com/NORAD/archives/zarya.zip',
             'defaultHeader' => 'ISS (ZARYA)'
         )
