@@ -11,17 +11,19 @@
 
 namespace Symfony\Component\Console;
 
+use Psr\Container\ContainerInterface;
+use Symfony\Component\Console\ArgumentResolver\ArgumentResolverInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Command\CompleteCommand;
 use Symfony\Component\Console\Command\DumpCompletionCommand;
 use Symfony\Component\Console\Command\HelpCommand;
 use Symfony\Component\Console\Command\LazyCommand;
 use Symfony\Component\Console\Command\ListCommand;
-use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\CommandLoader\CommandLoaderInterface;
 use Symfony\Component\Console\Completion\CompletionInput;
 use Symfony\Component\Console\Completion\CompletionSuggestions;
 use Symfony\Component\Console\Completion\Suggestion;
+use Symfony\Component\Console\Event\ConsoleAlarmEvent;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleErrorEvent;
 use Symfony\Component\Console\Event\ConsoleSignalEvent;
@@ -51,6 +53,7 @@ use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Component\DependencyInjection\ContainerInterface as SymfonyContainerInterface;
 use Symfony\Component\ErrorHandler\ErrorHandler;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface as ComponentEventDispatcherInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -66,7 +69,7 @@ use Symfony\Contracts\Service\ResetInterface;
  * Usage:
  *
  *     $app = new Application('myapp', '1.0 (stable)');
- *     $app->add(new SimpleCommand());
+ *     $app->addCommand(new SimpleCommand());
  *     $app->run();
  *
  * @author Fabien Potencier <fabien@symfony.com>
@@ -74,10 +77,8 @@ use Symfony\Contracts\Service\ResetInterface;
 class Application implements ResetInterface
 {
     private array $commands = [];
-    private bool $wantHelps = false;
     private ?Command $runningCommand = null;
-    private string $name;
-    private string $version;
+    private ?CommandChain $commandChain = null;
     private ?CommandLoaderInterface $commandLoader = null;
     private bool $catchExceptions = true;
     private bool $catchErrors = false;
@@ -85,22 +86,25 @@ class Application implements ResetInterface
     private InputDefinition $definition;
     private HelperSet $helperSet;
     private ?EventDispatcherInterface $dispatcher = null;
+    private ?ArgumentResolverInterface $argumentResolver = null;
     private Terminal $terminal;
     private string $defaultCommand;
     private bool $singleCommand = false;
     private bool $initialized = false;
     private ?SignalRegistry $signalRegistry = null;
     private array $signalsToDispatchEvent = [];
+    private ?int $alarmInterval = null;
 
-    public function __construct(string $name = 'UNKNOWN', string $version = 'UNKNOWN')
-    {
-        $this->name = $name;
-        $this->version = $version;
+    public function __construct(
+        private string $name = 'UNKNOWN',
+        private string $version = 'UNKNOWN',
+        private ?ContainerInterface $container = null,
+    ) {
         $this->terminal = new Terminal();
         $this->defaultCommand = 'list';
         if (\defined('SIGINT') && SignalRegistry::isSupported()) {
             $this->signalRegistry = new SignalRegistry();
-            $this->signalsToDispatchEvent = [\SIGINT, \SIGTERM, \SIGUSR1, \SIGUSR2];
+            $this->signalsToDispatchEvent = [\SIGINT, \SIGQUIT, \SIGTERM, \SIGUSR1, \SIGUSR2, \SIGALRM];
         }
     }
 
@@ -112,10 +116,34 @@ class Application implements ResetInterface
         $this->dispatcher = $dispatcher;
     }
 
+    public function getDispatcher(): ?EventDispatcherInterface
+    {
+        return $this->dispatcher;
+    }
+
     /**
-     * @return void
+     * Returns the commands resolved for the current invocation and their bound
+     * inputs, or null when no command is running.
      */
-    public function setCommandLoader(CommandLoaderInterface $commandLoader)
+    public function getCommandChain(): ?CommandChain
+    {
+        return $this->commandChain;
+    }
+
+    /**
+     * @final
+     */
+    public function setArgumentResolver(ArgumentResolverInterface $argumentResolver): void
+    {
+        $this->argumentResolver = $argumentResolver;
+    }
+
+    public function getArgumentResolver(): ?ArgumentResolverInterface
+    {
+        return $this->argumentResolver;
+    }
+
+    public function setCommandLoader(CommandLoaderInterface $commandLoader): void
     {
         $this->commandLoader = $commandLoader;
     }
@@ -129,12 +157,33 @@ class Application implements ResetInterface
         return $this->signalRegistry;
     }
 
-    /**
-     * @return void
-     */
-    public function setSignalsToDispatchEvent(int ...$signalsToDispatchEvent)
+    public function setSignalsToDispatchEvent(int ...$signalsToDispatchEvent): void
     {
         $this->signalsToDispatchEvent = $signalsToDispatchEvent;
+    }
+
+    /**
+     * Sets the interval to schedule a SIGALRM signal in seconds.
+     */
+    public function setAlarmInterval(?int $seconds): void
+    {
+        $this->alarmInterval = $seconds;
+        $this->scheduleAlarm();
+    }
+
+    /**
+     * Gets the interval in seconds on which a SIGALRM signal is dispatched.
+     */
+    public function getAlarmInterval(): ?int
+    {
+        return $this->alarmInterval;
+    }
+
+    private function scheduleAlarm(): void
+    {
+        if (null !== $this->alarmInterval) {
+            $this->getSignalRegistry()->scheduleAlarm($this->alarmInterval);
+        }
     }
 
     /**
@@ -169,6 +218,9 @@ class Application implements ResetInterface
                 $phpHandler[0]->setExceptionHandler($errorHandler);
             }
         }
+
+        $empty = new \stdClass();
+        $prevShellVerbosity = [$_ENV['SHELL_VERBOSITY'] ?? $empty, $_SERVER['SHELL_VERBOSITY'] ?? $empty, getenv('SHELL_VERBOSITY')];
 
         try {
             $this->configureIO($input, $output);
@@ -207,6 +259,18 @@ class Application implements ResetInterface
                     $phpHandler[0]->setExceptionHandler($finalHandler);
                 }
             }
+
+            // SHELL_VERBOSITY is set by Application::configureIO so we need to unset/reset it
+            // to its previous value to avoid one command verbosity to spread to other commands
+            if ($empty === $_ENV['SHELL_VERBOSITY'] = $prevShellVerbosity[0]) {
+                unset($_ENV['SHELL_VERBOSITY']);
+            }
+            if ($empty === $_SERVER['SHELL_VERBOSITY'] = $prevShellVerbosity[1]) {
+                unset($_SERVER['SHELL_VERBOSITY']);
+            }
+            if (\function_exists('putenv')) {
+                @putenv('SHELL_VERBOSITY'.(false === ($prevShellVerbosity[2] ?? false) ? '' : '='.$prevShellVerbosity[2]));
+            }
         }
 
         if ($this->autoExit) {
@@ -225,9 +289,9 @@ class Application implements ResetInterface
      *
      * @return int 0 if everything went fine, or an error code
      */
-    public function doRun(InputInterface $input, OutputInterface $output)
+    public function doRun(InputInterface $input, OutputInterface $output): int
     {
-        if (true === $input->hasParameterOption(['--version', '-V'], true)) {
+        if ($input->hasParameterOption(['--version', '-V'], true)) {
             $output->writeln($this->getLongVersion());
 
             return 0;
@@ -241,12 +305,13 @@ class Application implements ResetInterface
         }
 
         $name = $this->getCommandName($input);
+        $wantHelps = false;
         if ($input->hasParameterOption(['--help', '-h'], true)) {
             if (!$name) {
                 $name = 'help';
                 $input = new ArrayInput(['command_name' => $this->defaultCommand]);
             } else {
-                $this->wantHelps = true;
+                $wantHelps = true;
             }
         }
 
@@ -266,7 +331,11 @@ class Application implements ResetInterface
             // the command name MUST be the first element of the input
             $command = $this->find($name);
         } catch (\Throwable $e) {
-            if (($e instanceof CommandNotFoundException && !$e instanceof NamespaceNotFoundException) && 1 === \count($alternatives = $e->getAlternatives()) && $input->isInteractive()) {
+            if ($e instanceof CommandNotFoundException && !$e instanceof NamespaceNotFoundException && ($input instanceof ArgvInput || $input instanceof ArrayInput) && $this->getTreeDescendants($name)) {
+                // the name is a namespace: an implicit node roots the walk, and lists when invoked bare
+                $command = new Command($name);
+                $command->setApplication($this);
+            } elseif (($e instanceof CommandNotFoundException && !$e instanceof NamespaceNotFoundException) && 1 === \count($alternatives = $e->getAlternatives()) && $input->isInteractive()) {
                 $alternative = $alternatives[0];
 
                 $style = new SymfonyStyle($input, $output);
@@ -321,24 +390,65 @@ class Application implements ResetInterface
             $command = $command->getCommand();
         }
 
+        $chain = null;
+        if ($input instanceof ArgvInput || $input instanceof ArrayInput) {
+            try {
+                $resolved = $this->resolveCommandTree($command, $input);
+            } catch (CommandNotFoundException $e) {
+                if (null !== $this->dispatcher) {
+                    $event = new ConsoleErrorEvent($input, $output, $e);
+                    $this->dispatcher->dispatch($event, ConsoleEvents::ERROR);
+
+                    if (0 === $event->getExitCode()) {
+                        return 0;
+                    }
+
+                    $e = $event->getError();
+                }
+
+                throw $e;
+            }
+
+            if ($resolved) {
+                [$command, $input, $chain] = $resolved;
+            }
+        }
+
+        if ($wantHelps) {
+            $helpCommand = $this->get('help');
+            if ($helpCommand instanceof LazyCommand) {
+                $helpCommand = $helpCommand->getCommand();
+            }
+            if ($helpCommand instanceof HelpCommand) {
+                $helpCommand->setCommand($command);
+            }
+            $command = $helpCommand;
+        }
+
+        $previousChain = $this->commandChain;
         $this->runningCommand = $command;
-        $exitCode = $this->doRunCommand($command, $input, $output);
+        $this->commandChain = $chain ?? new CommandChain([[$command, $input]]);
+
+        try {
+            $exitCode = $this->doRunCommand($command, $input, $output);
+        } finally {
+            // $runningCommand is left as is: renderThrowable() reports the synopsis of the command that failed
+            $this->commandChain = $previousChain;
+        }
+
         $this->runningCommand = null;
 
         return $exitCode;
     }
 
-    /**
-     * @return void
-     */
-    public function reset()
+    public function reset(): void
     {
+        if ($this->container?->has('services_resetter')) {
+            $this->container->get('services_resetter')->reset();
+        }
     }
 
-    /**
-     * @return void
-     */
-    public function setHelperSet(HelperSet $helperSet)
+    public function setHelperSet(HelperSet $helperSet): void
     {
         $this->helperSet = $helperSet;
     }
@@ -351,10 +461,7 @@ class Application implements ResetInterface
         return $this->helperSet ??= $this->getDefaultHelperSet();
     }
 
-    /**
-     * @return void
-     */
-    public function setDefinition(InputDefinition $definition)
+    public function setDefinition(InputDefinition $definition): void
     {
         $this->definition = $definition;
     }
@@ -367,10 +474,7 @@ class Application implements ResetInterface
         $this->definition ??= $this->getDefaultInputDefinition();
 
         if ($this->singleCommand) {
-            $inputDefinition = $this->definition;
-            $inputDefinition->setArguments();
-
-            return $inputDefinition;
+            $this->definition->setArguments();
         }
 
         return $this->definition;
@@ -401,8 +505,6 @@ class Application implements ResetInterface
 
         if (CompletionInput::TYPE_OPTION_NAME === $input->getCompletionType()) {
             $suggestions->suggestOptions($this->getDefinition()->getOptions());
-
-            return;
         }
 
         if (
@@ -433,10 +535,8 @@ class Application implements ResetInterface
 
     /**
      * Sets whether to catch exceptions or not during commands execution.
-     *
-     * @return void
      */
-    public function setCatchExceptions(bool $boolean)
+    public function setCatchExceptions(bool $boolean): void
     {
         $this->catchExceptions = $boolean;
     }
@@ -459,10 +559,8 @@ class Application implements ResetInterface
 
     /**
      * Sets whether to automatically exit after a command execution or not.
-     *
-     * @return void
      */
-    public function setAutoExit(bool $boolean)
+    public function setAutoExit(bool $boolean): void
     {
         $this->autoExit = $boolean;
     }
@@ -477,10 +575,8 @@ class Application implements ResetInterface
 
     /**
      * Sets the application name.
-     *
-     * @return void
      */
-    public function setName(string $name)
+    public function setName(string $name): void
     {
         $this->name = $name;
     }
@@ -495,30 +591,32 @@ class Application implements ResetInterface
 
     /**
      * Sets the application version.
-     *
-     * @return void
      */
-    public function setVersion(string $version)
+    public function setVersion(string $version): void
     {
         $this->version = $version;
     }
 
     /**
      * Returns the long version of the application.
-     *
-     * @return string
      */
-    public function getLongVersion()
+    public function getLongVersion(): string
     {
         if ('UNKNOWN' !== $this->getName()) {
             if ('UNKNOWN' !== $this->getVersion()) {
-                return \sprintf('%s <info>%s</info>', $this->getName(), $this->getVersion());
+                $version = \sprintf('%s <info>%s</info>', $this->getName(), $this->getVersion());
+            } else {
+                $version = $this->getName();
             }
-
-            return $this->getName();
+        } else {
+            $version = 'Console Tool';
         }
 
-        return 'Console Tool';
+        if ($this->container instanceof SymfonyContainerInterface && $this->container->hasParameter('kernel.environment')) {
+            $version .= \sprintf(' (env: <comment>%s</>, debug: <comment>%s</>)', $this->container->getParameter('kernel.environment'), $this->container->getParameter('kernel.debug') ? 'true' : 'false');
+        }
+
+        return $version;
     }
 
     /**
@@ -526,7 +624,7 @@ class Application implements ResetInterface
      */
     public function register(string $name): Command
     {
-        return $this->add(new Command($name));
+        return $this->addCommand(new Command($name));
     }
 
     /**
@@ -534,14 +632,12 @@ class Application implements ResetInterface
      *
      * If a Command is not enabled it will not be added.
      *
-     * @param Command[] $commands An array of commands
-     *
-     * @return void
+     * @param callable[]|Command[] $commands An array of commands
      */
-    public function addCommands(array $commands)
+    public function addCommands(array $commands): void
     {
         foreach ($commands as $command) {
-            $this->add($command);
+            $this->addCommand($command);
         }
     }
 
@@ -550,12 +646,14 @@ class Application implements ResetInterface
      *
      * If a command with the same name already exists, it will be overridden.
      * If the command is not enabled it will not be added.
-     *
-     * @return Command|null
      */
-    public function add(Command $command)
+    public function addCommand(callable|Command $command): ?Command
     {
         $this->init();
+
+        if (!$command instanceof Command) {
+            $command = new Command(null, $command);
+        }
 
         $command->setApplication($this);
 
@@ -586,11 +684,9 @@ class Application implements ResetInterface
     /**
      * Returns a registered command by name or alias.
      *
-     * @return Command
-     *
      * @throws CommandNotFoundException When given command name does not exist
      */
-    public function get(string $name)
+    public function get(string $name): Command
     {
         $this->init();
 
@@ -605,15 +701,6 @@ class Application implements ResetInterface
 
         $command = $this->commands[$name];
 
-        if ($this->wantHelps) {
-            $this->wantHelps = false;
-
-            $helpCommand = $this->get('help');
-            $helpCommand->setCommand($command);
-
-            return $helpCommand;
-        }
-
         return $command;
     }
 
@@ -624,7 +711,7 @@ class Application implements ResetInterface
     {
         $this->init();
 
-        return isset($this->commands[$name]) || ($this->commandLoader?->has($name) && $this->add($this->commandLoader->get($name)));
+        return isset($this->commands[$name]) || ($this->commandLoader?->has($name) && $this->addCommand($this->commandLoader->get($name)));
     }
 
     /**
@@ -663,7 +750,7 @@ class Application implements ResetInterface
         $expr = implode('[^:]*:', array_map('preg_quote', explode(':', $namespace))).'[^:]*';
         $namespaces = preg_grep('{^'.$expr.'}', $allNamespaces);
 
-        if (empty($namespaces)) {
+        if (!$namespaces) {
             $message = \sprintf('There are no commands defined in the "%s" namespace.', $namespace);
 
             if ($alternatives = $this->findAlternatives($namespace, $allNamespaces)) {
@@ -681,6 +768,8 @@ class Application implements ResetInterface
 
         $exact = \in_array($namespace, $namespaces, true);
         if (\count($namespaces) > 1 && !$exact) {
+            sort($namespaces);
+
             throw new NamespaceNotFoundException(\sprintf("The namespace \"%s\" is ambiguous.\nDid you mean one of these?\n%s.", $namespace, $this->getAbbreviationSuggestions(array_values($namespaces))), array_values($namespaces));
         }
 
@@ -693,11 +782,9 @@ class Application implements ResetInterface
      * Contrary to get, this command tries to find the best
      * match if you give it an abbreviation of a name or alias.
      *
-     * @return Command
-     *
      * @throws CommandNotFoundException When command name is incorrect or ambiguous
      */
-    public function find(string $name)
+    public function find(string $name): Command
     {
         $this->init();
 
@@ -719,12 +806,14 @@ class Application implements ResetInterface
         $expr = implode('[^:]*:', array_map('preg_quote', explode(':', $name))).'[^:]*';
         $commands = preg_grep('{^'.$expr.'}', $allCommands);
 
-        if (empty($commands)) {
+        if (!$commands) {
             $commands = preg_grep('{^'.$expr.'}i', $allCommands);
         }
 
+        sort($commands);
+
         // if no commands matched or we just matched namespaces
-        if (empty($commands) || \count(preg_grep('{^'.$expr.'$}i', $commands)) < 1) {
+        if (!$commands || \count(preg_grep('{^'.$expr.'$}i', $commands)) < 1) {
             if (false !== $pos = strrpos($name, ':')) {
                 // check if a namespace exists and contains commands
                 $this->findNamespace(substr($name, 0, $pos));
@@ -733,14 +822,10 @@ class Application implements ResetInterface
             $message = \sprintf('Command "%s" is not defined.', $name);
 
             if ($alternatives = $this->findAlternatives($name, $allCommands)) {
-                $wantHelps = $this->wantHelps;
-                $this->wantHelps = false;
-
                 // remove hidden commands
                 if ($alternatives = array_filter($alternatives, fn ($name) => !$this->get($name)->isHidden())) {
                     $message .= \sprintf("\n\nDid you mean %s?\n    %s", 1 === \count($alternatives) ? 'this' : 'one of these', implode("\n    ", $alternatives));
                 }
-                $this->wantHelps = $wantHelps;
             }
 
             throw new CommandNotFoundException($message, array_values($alternatives));
@@ -758,7 +843,7 @@ class Application implements ResetInterface
 
                 $aliases[$nameOrAlias] = $commandName;
 
-                return $commandName === $nameOrAlias || !\in_array($commandName, $commands);
+                return $commandName === $nameOrAlias || !\in_array($commandName, $commands, true);
             }));
         }
 
@@ -778,6 +863,7 @@ class Application implements ResetInterface
         }
 
         if (\count($commands) > 1) {
+            sort($commands);
             $usableWidth = $this->terminal->getWidth() - 10;
             $abbrevs = array_values($commands);
             $maxLen = 0;
@@ -799,7 +885,7 @@ class Application implements ResetInterface
             if (\count($commands) > 1) {
                 $suggestions = $this->getAbbreviationSuggestions(array_filter($abbrevs));
 
-                throw new CommandNotFoundException(\sprintf("Command \"%s\" is ambiguous.\nDid you mean one of these?\n%s.", $name, $suggestions), array_values($commands));
+                throw new CommandNotFoundException(\sprintf("Command \"%s\" is ambiguous.\nDid you mean one of these?\n%s", $name, $suggestions), array_values($commands));
             }
         }
 
@@ -819,7 +905,7 @@ class Application implements ResetInterface
      *
      * @return Command[]
      */
-    public function all(?string $namespace = null)
+    public function all(?string $namespace = null): array
     {
         $this->init();
 
@@ -890,6 +976,9 @@ class Application implements ResetInterface
     {
         do {
             $message = trim($e->getMessage());
+            if ('' !== $binary = $_SERVER['SYMFONY_CLI_BINARY_NAME'] ?? '') {
+                $message = str_replace('"composer require ', '"'.$binary.' composer require ', $message);
+            }
             if ('' === $message || OutputInterface::VERBOSITY_VERBOSE <= $output->getVerbosity()) {
                 $class = get_debug_type($e);
                 $title = \sprintf('  [%s%s]  ', $class, 0 !== ($code = $e->getCode()) ? ' ('.$code.')' : '');
@@ -960,56 +1049,34 @@ class Application implements ResetInterface
 
     /**
      * Configures the input and output instances based on the user arguments and options.
-     *
-     * @return void
      */
-    protected function configureIO(InputInterface $input, OutputInterface $output)
+    protected function configureIO(InputInterface $input, OutputInterface $output): void
     {
-        if (true === $input->hasParameterOption(['--ansi'], true)) {
+        if ($input->hasParameterOption(['--ansi'], true)) {
             $output->setDecorated(true);
-        } elseif (true === $input->hasParameterOption(['--no-ansi'], true)) {
+        } elseif ($input->hasParameterOption(['--no-ansi'], true)) {
             $output->setDecorated(false);
         }
 
-        if (true === $input->hasParameterOption(['--no-interaction', '-n'], true)) {
-            $input->setInteractive(false);
-        }
+        $shellVerbosity = match (true) {
+            $input->hasParameterOption(['--silent'], true) => -2,
+            $input->hasParameterOption(['--quiet', '-q'], true) => -1,
+            $input->hasParameterOption('-vvv', true) || $input->hasParameterOption('--verbose=3', true) || 3 === $input->getParameterOption('--verbose', false, true) => 3,
+            $input->hasParameterOption('-vv', true) || $input->hasParameterOption('--verbose=2', true) || 2 === $input->getParameterOption('--verbose', false, true) => 2,
+            $input->hasParameterOption('-v', true) || $input->hasParameterOption('--verbose=1', true) || $input->hasParameterOption('--verbose', true) || $input->getParameterOption('--verbose', false, true) => 1,
+            default => (int) ($_ENV['SHELL_VERBOSITY'] ?? $_SERVER['SHELL_VERBOSITY'] ?? getenv('SHELL_VERBOSITY')),
+        };
 
-        switch ($shellVerbosity = (int) getenv('SHELL_VERBOSITY')) {
-            case -1:
-                $output->setVerbosity(OutputInterface::VERBOSITY_QUIET);
-                break;
-            case 1:
-                $output->setVerbosity(OutputInterface::VERBOSITY_VERBOSE);
-                break;
-            case 2:
-                $output->setVerbosity(OutputInterface::VERBOSITY_VERY_VERBOSE);
-                break;
-            case 3:
-                $output->setVerbosity(OutputInterface::VERBOSITY_DEBUG);
-                break;
-            default:
-                $shellVerbosity = 0;
-                break;
-        }
+        $output->setVerbosity(match ($shellVerbosity) {
+            -2 => OutputInterface::VERBOSITY_SILENT,
+            -1 => OutputInterface::VERBOSITY_QUIET,
+            1 => OutputInterface::VERBOSITY_VERBOSE,
+            2 => OutputInterface::VERBOSITY_VERY_VERBOSE,
+            3 => OutputInterface::VERBOSITY_DEBUG,
+            default => ($shellVerbosity = 0) ?: $output->getVerbosity(),
+        });
 
-        if (true === $input->hasParameterOption(['--quiet', '-q'], true)) {
-            $output->setVerbosity(OutputInterface::VERBOSITY_QUIET);
-            $shellVerbosity = -1;
-        } else {
-            if ($input->hasParameterOption('-vvv', true) || $input->hasParameterOption('--verbose=3', true) || 3 === $input->getParameterOption('--verbose', false, true)) {
-                $output->setVerbosity(OutputInterface::VERBOSITY_DEBUG);
-                $shellVerbosity = 3;
-            } elseif ($input->hasParameterOption('-vv', true) || $input->hasParameterOption('--verbose=2', true) || 2 === $input->getParameterOption('--verbose', false, true)) {
-                $output->setVerbosity(OutputInterface::VERBOSITY_VERY_VERBOSE);
-                $shellVerbosity = 2;
-            } elseif ($input->hasParameterOption('-v', true) || $input->hasParameterOption('--verbose=1', true) || $input->hasParameterOption('--verbose', true) || $input->getParameterOption('--verbose', false, true)) {
-                $output->setVerbosity(OutputInterface::VERBOSITY_VERBOSE);
-                $shellVerbosity = 1;
-            }
-        }
-
-        if (-1 === $shellVerbosity) {
+        if (0 > $shellVerbosity || $input->hasParameterOption(['--no-interaction', '-n'], true)) {
             $input->setInteractive(false);
         }
 
@@ -1028,7 +1095,7 @@ class Application implements ResetInterface
      *
      * @return int 0 if everything went fine, or an error code
      */
-    protected function doRunCommand(Command $command, InputInterface $input, OutputInterface $output)
+    protected function doRunCommand(Command $command, InputInterface $input, OutputInterface $output): int
     {
         foreach ($command->getHelperSet() as $helper) {
             if ($helper instanceof InputAwareInterface) {
@@ -1037,11 +1104,8 @@ class Application implements ResetInterface
         }
 
         $registeredSignals = false;
-        $commandSignals = $command instanceof SignalableCommandInterface ? $command->getSubscribedSignals() : [];
-        if ($commandSignals || $this->dispatcher && $this->signalsToDispatchEvent) {
-            if (!$this->signalRegistry) {
-                throw new RuntimeException('Unable to subscribe to signal events. Make sure that the "pcntl" extension is installed and that "pcntl_*" functions are not disabled by your php.ini\'s "disable_functions" directive.');
-            }
+        if (($commandSignals = $command->getSubscribedSignals()) || $this->dispatcher && $this->signalsToDispatchEvent) {
+            $signalRegistry = $this->getSignalRegistry();
 
             $registeredSignals = true;
             $this->getSignalRegistry()->pushCurrentHandlers();
@@ -1049,7 +1113,7 @@ class Application implements ResetInterface
             if ($this->dispatcher) {
                 // Build the lazy listeners before a signal handler needs them: a signal can interrupt the autoloading of a class they use, which cannot be loaded again from the handler
                 if ($this->signalsToDispatchEvent && $this->dispatcher instanceof ComponentEventDispatcherInterface) {
-                    foreach ([ConsoleEvents::SIGNAL, ConsoleEvents::TERMINATE] as $eventName) {
+                    foreach ([ConsoleEvents::SIGNAL, ConsoleAlarmEvent::class, ConsoleEvents::TERMINATE] as $eventName) {
                         $this->dispatcher->getListeners($eventName);
                     }
                 }
@@ -1057,25 +1121,36 @@ class Application implements ResetInterface
                 // We register application signals, so that we can dispatch the event
                 foreach ($this->signalsToDispatchEvent as $signal) {
                     // When this application runs inside another application that handles the signal, the outer application decides if the process exits
+                    // Otherwise, exit with 128 + the signal number, the exit code a shell reports for a process killed by the signal
                     $previousHandler = pcntl_signal_get_handler($signal);
-                    $event = new ConsoleSignalEvent($command, $input, $output, $signal, \is_array($previousHandler) && $previousHandler[0] instanceof SignalRegistry ? false : 0);
+                    $signalEvent = new ConsoleSignalEvent($command, $input, $output, $signal, \is_array($previousHandler) && $previousHandler[0] instanceof SignalRegistry ? false : 128 + $signal);
+                    $alarmEvent = \SIGALRM === $signal ? new ConsoleAlarmEvent($command, $input, $output) : null;
 
-                    $this->signalRegistry->register($signal, function ($signal) use ($event, $command, $commandSignals) {
-                        $this->dispatcher->dispatch($event, ConsoleEvents::SIGNAL);
-                        $exitCode = $event->getExitCode();
+                    $signalRegistry->register($signal, function ($signal) use ($signalEvent, $alarmEvent, $command, $commandSignals, $input, $output) {
+                        $this->dispatcher->dispatch($signalEvent, ConsoleEvents::SIGNAL);
+                        $exitCode = $signalEvent->getExitCode();
+
+                        if (null !== $alarmEvent) {
+                            if (false !== $exitCode) {
+                                $alarmEvent->setExitCode($exitCode);
+                            } else {
+                                $alarmEvent->abortExit();
+                            }
+                            $this->dispatcher->dispatch($alarmEvent);
+                            $exitCode = $alarmEvent->getExitCode();
+                        }
 
                         // If the command is signalable, we call the handleSignal() method
                         if (\in_array($signal, $commandSignals, true)) {
                             $exitCode = $command->handleSignal($signal, $exitCode);
-                            // BC layer for Symfony <= 5
-                            if (null === $exitCode) {
-                                trigger_deprecation('symfony/console', '6.3', 'Not returning an exit code from "%s::handleSignal()" is deprecated, return "false" to keep the command running or "0" to exit successfully.', get_debug_type($command));
-                                $exitCode = 0;
-                            }
+                        }
+
+                        if (\SIGALRM === $signal) {
+                            $this->scheduleAlarm();
                         }
 
                         if (false !== $exitCode) {
-                            $event = new ConsoleTerminateEvent($command, $event->getInput(), $event->getOutput(), $exitCode, $signal);
+                            $event = new ConsoleTerminateEvent($command, $input, $output, $exitCode, $signal);
                             $this->dispatcher->dispatch($event, ConsoleEvents::TERMINATE);
 
                             exit($event->getExitCode());
@@ -1088,15 +1163,12 @@ class Application implements ResetInterface
             }
 
             foreach ($commandSignals as $signal) {
-                $this->signalRegistry->register($signal, static function (int $signal) use ($command): void {
-                    $exitCode = $command->handleSignal($signal);
-                    // BC layer for Symfony <= 5
-                    if (null === $exitCode) {
-                        trigger_deprecation('symfony/console', '6.3', 'Not returning an exit code from "%s::handleSignal()" is deprecated, return "false" to keep the command running or "0" to exit successfully.', get_debug_type($command));
-                        $exitCode = 0;
+                $signalRegistry->register($signal, function (int $signal) use ($command): void {
+                    if (\SIGALRM === $signal) {
+                        $this->scheduleAlarm();
                     }
 
-                    if (false !== $exitCode) {
+                    if (false !== $exitCode = $command->handleSignal($signal, 128 + $signal)) {
                         exit($exitCode);
                     }
                 });
@@ -1172,7 +1244,8 @@ class Application implements ResetInterface
         return new InputDefinition([
             new InputArgument('command', InputArgument::REQUIRED, 'The command to execute'),
             new InputOption('--help', '-h', InputOption::VALUE_NONE, 'Display help for the given command. When no command is given display help for the <info>'.$this->defaultCommand.'</info> command'),
-            new InputOption('--quiet', '-q', InputOption::VALUE_NONE, 'Do not output any message'),
+            new InputOption('--silent', null, InputOption::VALUE_NONE, 'Do not output any message'),
+            new InputOption('--quiet', '-q', InputOption::VALUE_NONE, 'Only errors are displayed. All other output is suppressed'),
             new InputOption('--verbose', '-v|vv|vvv', InputOption::VALUE_NONE, 'Increase the verbosity of messages: 1 for normal output, 2 for more verbose output and 3 for debug'),
             new InputOption('--version', '-V', InputOption::VALUE_NONE, 'Display this application version'),
             new InputOption('--ansi', '', InputOption::VALUE_NEGATABLE, 'Force (or disable --no-ansi) ANSI output', null),
@@ -1304,7 +1377,7 @@ class Application implements ResetInterface
         // additionally, array_slice() is not enough as some character has doubled width.
         // we need a function to split string not by character count but by string width
         if (false === $encoding = mb_detect_encoding($string, null, true)) {
-            return str_split($string, $width);
+            return explode("\n", wordwrap($string, $width, "\n", true));
         }
 
         $utf8String = mb_convert_encoding($string, 'utf8', $encoding);
@@ -1315,16 +1388,27 @@ class Application implements ResetInterface
         while (preg_match('/.{1,10000}/u', $utf8String, $m, 0, $offset)) {
             $offset += \strlen($m[0]);
 
-            foreach (preg_split('//u', $m[0]) as $char) {
-                // test if $char could be appended to current line
-                if (Helper::width($line.$char) <= $width) {
+            foreach (preg_split('//u', $m[0], -1, \PREG_SPLIT_NO_EMPTY) as $char) {
+                // spaces that follow a word never start a new line: they are dropped when the line breaks on them
+                if (' ' === $char && strspn($line, ' ') < \strlen($line) || Helper::width($line.$char) <= $width) {
                     $line .= $char;
                     continue;
                 }
-                // if not, push current line to array and make new line
-                $lines[] = str_pad($line, $width);
-                $line = $char;
+
+                if (false !== ($i = strrpos($line, ' ')) && '' !== $head = rtrim(substr($line, 0, $i), ' ')) {
+                    // break the line after its last word
+                    $lines[] = str_pad($head, $width);
+                    $line = substr($line, $i + 1).$char;
+                } else {
+                    // cut a word that is wider than the line
+                    $lines[] = str_pad($line, $width);
+                    $line = $char;
+                }
             }
+        }
+
+        if (Helper::width($line) > $width) {
+            $line = rtrim($line, ' ');
         }
 
         $lines[] = \count($lines) ? str_pad($line, $width) : $line;
@@ -1362,7 +1446,249 @@ class Application implements ResetInterface
         $this->initialized = true;
 
         foreach ($this->getDefaultCommands() as $command) {
-            $this->add($command);
+            $this->addCommand($command);
         }
+
+        $this->registerContainerServices();
+    }
+
+    private function registerContainerServices(): void
+    {
+        if (!$this->container) {
+            return;
+        }
+
+        if ($this->container->has('event_dispatcher')) {
+            $this->setDispatcher($this->container->get('event_dispatcher'));
+        }
+        if ($this->container->has('console.argument_resolver')) {
+            $this->setArgumentResolver($this->container->get('console.argument_resolver'));
+        }
+        if ($this->container->has('console.command_loader')) {
+            $this->setCommandLoader($this->container->get('console.command_loader'));
+        }
+
+        if (!$commandIds = match (true) {
+            !$this->container instanceof SymfonyContainerInterface => $this->container->has('console.command.ids') ? $this->container->get('console.command.ids') : [],
+            $this->container->hasParameter('console.command.ids') => $this->container->getParameter('console.command.ids'),
+            default => [],
+        }) {
+            return;
+        }
+
+        $lazyCommandIds = match (true) {
+            !$this->container instanceof SymfonyContainerInterface => $this->container->has('console.lazy_command.ids') ? $this->container->get('console.lazy_command.ids') : [],
+            $this->container->hasParameter('console.lazy_command.ids') => $this->container->getParameter('console.lazy_command.ids'),
+            default => [],
+        };
+
+        foreach ($commandIds as $id) {
+            if (!isset($lazyCommandIds[$id])) {
+                $this->addCommand($this->container->get($id));
+            }
+        }
+    }
+
+    /**
+     * Resolves a spaced sub-command invocation through the tree derived from registered names.
+     *
+     * Returns the leaf command, the input it must run with and the resolved chain,
+     * or null when the resolved command has no registered descendants and the
+     * regular, flat pipeline applies.
+     *
+     * @return array{0: Command, 1: InputInterface, 2: CommandChain}|null
+     */
+    private function resolveCommandTree(Command $command, ArgvInput|ArrayInput $input): ?array
+    {
+        $path = $command->getName();
+        if ($this->singleCommand || !$path || !$this->getTreeDescendants($path)) {
+            return null;
+        }
+
+        $tokens = $input instanceof ArgvInput ? $input->getRawTokens() : null;
+        $node = $this->has($path) ? $command : null;
+        $isRoot = true;
+        $applicationOptions = [];
+        $levels = [];
+
+        while (true) {
+            $definition = new InputDefinition();
+            if ($node) {
+                $definition->setOptions($node->getNativeDefinition()->getOptions());
+                $definition->addOptions($this->getDefinition()->getOptions());
+            } else {
+                $definition->setOptions($this->getDefinition()->getOptions());
+            }
+            if ($isRoot) {
+                $definition->setArguments($this->getDefinition()->getArguments());
+            }
+            $definition->setIgnoreExtraArguments(true);
+
+            $levelInput = null === $tokens ? clone $input : new ArgvInput(['', ...$tokens]);
+            try {
+                $levelInput->bind($definition);
+            } catch (ExceptionInterface $e) {
+                if (!$this->ignoresValidationErrors($node)) {
+                    throw $e;
+                }
+
+                // the node ignores validation errors, so the remaining tokens are its own
+                break;
+            }
+            $unparsed = $levelInput->getUnparsedTokens();
+            $consumed = null === $tokens ? [] : \array_slice($tokens, 0, \count($tokens) - \count($unparsed));
+
+            if (!$unparsed || '--' === end($consumed) || '--' === $unparsed[0]) {
+                // no sub-command given, or "--" marked the remaining tokens as this node's own arguments
+                break;
+            }
+
+            $segment = array_shift($unparsed);
+            $childPath = $path.':'.$segment;
+            // an alias of the current node is not a sub-command
+            $has = $this->has($childPath) && $this->get($childPath)->getName() !== $path;
+
+            if (!$has && !$this->getTreeDescendants($childPath)) {
+                if (!$node?->getNativeDefinition()->getArguments() && !$this->ignoresValidationErrors($node)) {
+                    throw $this->createUnknownSegmentException($segment, $path);
+                }
+
+                // the segment names no sub-command: it starts the node's own arguments
+                break;
+            }
+
+            $applicationOptions = [...$applicationOptions, ...$this->getApplicationOptionTokens($levelInput, $consumed)];
+            if ($node) {
+                $levels[] = [$node instanceof LazyCommand ? $node->getCommand() : $node, $levelInput];
+            }
+
+            if ($has) {
+                $node = $this->get($childPath);
+                if ($this->getTreeDescendants($name = $node->getName()) || !$this->getTreeDescendants($childPath)) {
+                    // an alias names the command it points to, unless that would orphan the sub-commands registered under it
+                    $childPath = $name;
+                }
+            } else {
+                $node = null;
+            }
+
+            $path = $childPath;
+            $tokens = $unparsed;
+            $isRoot = false;
+
+            if ($has && !$this->getTreeDescendants($childPath)) {
+                break;
+            }
+        }
+
+        if ($isRoot) {
+            return null;
+        }
+
+        if ($this->has($path)) {
+            $command = $this->get($path);
+            if ($command instanceof LazyCommand) {
+                $command = $command->getCommand();
+            }
+        } else {
+            // implicit node: no command is registered at this level, its default behavior applies
+            $command = new Command($path);
+            $command->setApplication($this);
+        }
+
+        $leafInput = new ArgvInput(['', $path, ...$applicationOptions, ...$tokens]);
+        $leafInput->setInteractive($input->isInteractive());
+        if (\is_resource($stream = $input->getStream())) {
+            $leafInput->setStream($stream);
+        }
+
+        $levels[] = [$command, $leafInput];
+
+        return [$command, $leafInput, new CommandChain($levels)];
+    }
+
+    /**
+     * Lists the registered command names below the given path, "$path:" excluded.
+     *
+     * @return list<string>
+     */
+    private function getTreeDescendants(string $path): array
+    {
+        $names = array_keys($this->commands);
+        if ($this->commandLoader) {
+            $names = array_merge($names, $this->commandLoader->getNames());
+        }
+
+        $prefix = $path.':';
+        $descendants = [];
+        foreach ($names as $name) {
+            if (str_starts_with($name, $prefix) && $prefix !== $name && (!isset($this->commands[$name]) || $this->commands[$name]->getName() !== $path)) {
+                $descendants[] = $name;
+            }
+        }
+
+        return $descendants;
+    }
+
+    private function ignoresValidationErrors(?Command $command): bool
+    {
+        if (null === $command) {
+            return false;
+        }
+
+        if ($command instanceof LazyCommand) {
+            $command = $command->getCommand();
+        }
+
+        return (new \ReflectionProperty(Command::class, 'ignoreValidationErrors'))->getValue($command);
+    }
+
+    private function createUnknownSegmentException(string $segment, string $path): CommandNotFoundException
+    {
+        $message = \sprintf('There is no command "%s" under "%s".', $segment, str_replace(':', ' ', $path));
+
+        $children = [];
+        $prefixLength = \strlen($path) + 1;
+        foreach ($this->getTreeDescendants($path) as $name) {
+            $childSegment = explode(':', substr($name, $prefixLength))[0];
+            $children[$childSegment] = $path.':'.$childSegment;
+        }
+
+        $alternatives = array_values(array_intersect_key($children, array_flip($this->findAlternatives($segment, array_keys($children)))));
+        if ($alternatives) {
+            $message .= \sprintf("\n\nDid you mean one of these?\n    %s", implode("\n    ", $alternatives));
+        }
+
+        return new CommandNotFoundException($message, $alternatives);
+    }
+
+    /**
+     * Re-emits the application options bound at a tree level as tokens, so that the leaf input carries them too.
+     *
+     * @return list<string>
+     */
+    private function getApplicationOptionTokens(InputInterface $input, array $consumed): array
+    {
+        $tokens = [];
+        foreach ($this->getDefinition()->getOptions() as $option) {
+            $name = $option->getName();
+            if (($value = $input->getOption($name)) === $option->getDefault()) {
+                continue;
+            }
+
+            if (!$option->acceptValue()) {
+                // the token is replayed as it was given, so that a repeated shortcut such as "-vv" keeps its meaning
+                $given = array_map(static fn ($shortcut) => '-'.$shortcut, array_filter(explode('|', $option->getShortcut() ?? '')));
+                $tokens[] = $value ? (array_values(array_intersect($consumed, ['--'.$name, ...$given]))[0] ?? '--'.$name) : '--no-'.$name;
+            } elseif (null === $value) {
+                $tokens[] = '--'.$name;
+            } else {
+                foreach ((array) $value as $v) {
+                    $tokens[] = '--'.$name.'='.$v;
+                }
+            }
+        }
+
+        return $tokens;
     }
 }

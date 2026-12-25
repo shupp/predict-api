@@ -9,7 +9,7 @@
  */
 namespace PHPUnit\Metadata;
 
-use function assert;
+use function count;
 use Iterator;
 
 /**
@@ -44,7 +44,7 @@ final class MetadataCollectionIterator implements Iterator
 
     public function valid(): bool
     {
-        return isset($this->metadata[$this->position]);
+        return $this->position < count($this->metadata);
     }
 
     /**
@@ -57,8 +57,6 @@ final class MetadataCollectionIterator implements Iterator
 
     public function current(): Metadata
     {
-        assert(isset($this->metadata[$this->position]));
-
         return $this->metadata[$this->position];
     }
 

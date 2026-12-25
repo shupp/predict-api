@@ -9,18 +9,14 @@
  */
 namespace PHPUnit\TestRunner\TestResult;
 
-use function array_merge;
 use function array_values;
 use function assert;
 use function count;
 use function implode;
-use PHPUnit\Event\Code\Test;
 use PHPUnit\Event\Code\TestMethod;
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Test\AfterLastTestMethodErrored;
 use PHPUnit\Event\Test\AfterLastTestMethodFailed;
-use PHPUnit\Event\Test\AttemptErrored;
-use PHPUnit\Event\Test\AttemptFailed;
 use PHPUnit\Event\Test\BeforeFirstTestMethodErrored;
 use PHPUnit\Event\Test\BeforeFirstTestMethodFailed;
 use PHPUnit\Event\Test\ConsideredRisky;
@@ -42,21 +38,12 @@ use PHPUnit\Event\Test\Skipped as TestSkipped;
 use PHPUnit\Event\Test\WarningTriggered;
 use PHPUnit\Event\TestRunner\ChildProcessErrored;
 use PHPUnit\Event\TestRunner\DeprecationTriggered as TestRunnerDeprecationTriggered;
-use PHPUnit\Event\TestRunner\ErrorTriggered as TestRunnerIssueErrorTriggered;
 use PHPUnit\Event\TestRunner\ExecutionStarted;
-use PHPUnit\Event\TestRunner\Issue\DeprecationTriggered as TestRunnerIssueDeprecationTriggered;
-use PHPUnit\Event\TestRunner\Issue\NoticeTriggered as TestRunnerIssueNoticeTriggered;
-use PHPUnit\Event\TestRunner\Issue\WarningTriggered as TestRunnerIssueWarningTriggered;
 use PHPUnit\Event\TestRunner\NoticeTriggered as TestRunnerNoticeTriggered;
-use PHPUnit\Event\TestRunner\PhpDeprecationTriggered as TestRunnerIssuePhpDeprecationTriggered;
-use PHPUnit\Event\TestRunner\PhpNoticeTriggered as TestRunnerIssuePhpNoticeTriggered;
-use PHPUnit\Event\TestRunner\PhpWarningTriggered as TestRunnerIssuePhpWarningTriggered;
-use PHPUnit\Event\TestRunner\TimeLimitExceeded;
 use PHPUnit\Event\TestRunner\WarningTriggered as TestRunnerWarningTriggered;
 use PHPUnit\Event\TestSuite\Finished as TestSuiteFinished;
 use PHPUnit\Event\TestSuite\Skipped as TestSuiteSkipped;
 use PHPUnit\Event\TestSuite\Started as TestSuiteStarted;
-use PHPUnit\Event\TestSuite\TestSuiteForRepeatedTestMethod;
 use PHPUnit\Event\TestSuite\TestSuiteForTestClass;
 use PHPUnit\Event\TestSuite\TestSuiteForTestMethodWithDataProvider;
 use PHPUnit\TestRunner\IssueFilter;
@@ -79,6 +66,8 @@ final class Collector
     /**
      * When a before-first-test method errors or fails, none of the tests of
      * its test class, the test class that was started last, are run.
+     *
+     * @var non-negative-int
      */
     private int $numberOfTestsOfTestClass = 0;
 
@@ -153,41 +142,6 @@ final class Collector
     private array $testRunnerTriggeredWarningEvents = [];
 
     /**
-     * @var list<TestRunnerIssueDeprecationTriggered>
-     */
-    private array $testRunnerTriggeredIssueDeprecationEvents = [];
-
-    /**
-     * @var list<TestRunnerIssueErrorTriggered>
-     */
-    private array $testRunnerTriggeredIssueErrorEvents = [];
-
-    /**
-     * @var list<TestRunnerIssueNoticeTriggered>
-     */
-    private array $testRunnerTriggeredIssueNoticeEvents = [];
-
-    /**
-     * @var list<TestRunnerIssuePhpDeprecationTriggered>
-     */
-    private array $testRunnerTriggeredIssuePhpDeprecationEvents = [];
-
-    /**
-     * @var list<TestRunnerIssuePhpNoticeTriggered>
-     */
-    private array $testRunnerTriggeredIssuePhpNoticeEvents = [];
-
-    /**
-     * @var list<TestRunnerIssuePhpWarningTriggered>
-     */
-    private array $testRunnerTriggeredIssuePhpWarningEvents = [];
-
-    /**
-     * @var list<TestRunnerIssueWarningTriggered>
-     */
-    private array $testRunnerTriggeredIssueWarningEvents = [];
-
-    /**
      * @var array<non-empty-string, Issue>
      */
     private array $errors = [];
@@ -222,22 +176,6 @@ final class Collector
      */
     private array $phpWarnings = [];
 
-    /**
-     * @var array{self: array<non-empty-string, true>, direct: array<non-empty-string, true>, indirect: array<non-empty-string, true>, unknown: array<non-empty-string, true>}
-     */
-    private array $deprecationIdsByTrigger = [
-        'self'     => [],
-        'direct'   => [],
-        'indirect' => [],
-        'unknown'  => [],
-    ];
-
-    /**
-     * @var array<non-empty-string, positive-int>
-     */
-    private array $retriedTests                        = [];
-    private ?TimeLimitExceeded $timeLimitExceededEvent = null;
-
     public function __construct(Facade $facade, IssueFilter $issueFilter)
     {
         $facade->registerSubscribers(
@@ -253,8 +191,6 @@ final class Collector
             new AfterTestClassMethodFailedSubscriber($this),
             new TestErroredSubscriber($this),
             new TestFailedSubscriber($this),
-            new TestAttemptErroredSubscriber($this),
-            new TestAttemptFailedSubscriber($this),
             new TestMarkedIncompleteSubscriber($this),
             new TestSkippedSubscriber($this),
             new TestConsideredRiskySubscriber($this),
@@ -269,18 +205,10 @@ final class Collector
             new TestTriggeredPhpunitWarningSubscriber($this),
             new TestTriggeredPhpWarningSubscriber($this),
             new TestTriggeredWarningSubscriber($this),
-            new TestRunnerTriggeredPhpunitDeprecationSubscriber($this),
-            new TestRunnerTriggeredPhpunitNoticeSubscriber($this),
-            new TestRunnerTriggeredPhpunitWarningSubscriber($this),
-            new TestRunnerTriggeredIssueDeprecationSubscriber($this),
-            new TestRunnerTriggeredIssueErrorSubscriber($this),
-            new TestRunnerTriggeredIssueNoticeSubscriber($this),
-            new TestRunnerTriggeredIssuePhpDeprecationSubscriber($this),
-            new TestRunnerTriggeredIssuePhpNoticeSubscriber($this),
-            new TestRunnerTriggeredIssuePhpWarningSubscriber($this),
-            new TestRunnerTriggeredIssueWarningSubscriber($this),
+            new TestRunnerTriggeredDeprecationSubscriber($this),
+            new TestRunnerTriggeredNoticeSubscriber($this),
+            new TestRunnerTriggeredWarningSubscriber($this),
             new ChildProcessErroredSubscriber($this),
-            new TestRunnerTimeLimitExceededSubscriber($this),
         );
 
         $this->issueFilter = $issueFilter;
@@ -305,13 +233,6 @@ final class Collector
             $this->testRunnerTriggeredDeprecationEvents,
             $this->testRunnerTriggeredNoticeEvents,
             $this->testRunnerTriggeredWarningEvents,
-            $this->testRunnerTriggeredIssueDeprecationEvents,
-            $this->testRunnerTriggeredIssueErrorEvents,
-            $this->testRunnerTriggeredIssueNoticeEvents,
-            $this->testRunnerTriggeredIssuePhpDeprecationEvents,
-            $this->testRunnerTriggeredIssuePhpNoticeEvents,
-            $this->testRunnerTriggeredIssuePhpWarningEvents,
-            $this->testRunnerTriggeredIssueWarningEvents,
             array_values($this->errors),
             array_values($this->deprecations),
             array_values($this->notices),
@@ -320,14 +241,6 @@ final class Collector
             array_values($this->phpNotices),
             array_values($this->phpWarnings),
             $this->numberOfIssuesIgnoredByBaseline,
-            [
-                'self'     => count($this->deprecationIdsByTrigger['self']),
-                'direct'   => count($this->deprecationIdsByTrigger['direct']),
-                'indirect' => count($this->deprecationIdsByTrigger['indirect']),
-                'unknown'  => count($this->deprecationIdsByTrigger['unknown']),
-            ],
-            $this->retriedTests,
-            $this->timeLimitExceededEvent,
         );
     }
 
@@ -370,33 +283,24 @@ final class Collector
 
         if ($testSuite->isForTestMethodWithDataProvider()) {
             assert($testSuite instanceof TestSuiteForTestMethodWithDataProvider);
+            assert(count($testSuite->tests()->asArray()) > 0);
 
-            $this->registerTestMethodAsPassedIfNoRunFailedOrErrored($testSuite);
+            $test = $testSuite->tests()->asArray()[0];
 
-            return;
-        }
+            assert($test instanceof TestMethod);
 
-        if ($testSuite->isForRepeatedTestMethod()) {
-            assert($testSuite instanceof TestSuiteForRepeatedTestMethod);
+            foreach ($this->testFailedEvents as $testFailedEvent) {
+                if ($testFailedEvent instanceof AfterLastTestMethodFailed || $testFailedEvent instanceof BeforeFirstTestMethodFailed) {
+                    continue;
+                }
 
-            // for a repeated data set, the enclosing data provider test suite decides
-            // whether the test method passed once all of its data sets have finished
-            if (!$testSuite->isForDataSet()) {
-                $this->registerTestMethodAsPassedIfNoRunFailedOrErrored($testSuite);
+                if ($testFailedEvent->test()->isTestMethod() && $testFailedEvent->test()->methodName() === $test->methodName()) {
+                    return;
+                }
             }
 
-            return;
-        }
+            PassedTests::instance()->testMethodPassed($test, null);
 
-        if ($testSuite->isForRetriedTestMethod()) {
-            // a retried test method registers itself as passed when an attempt
-            // passes, a retried data set is handled by the enclosing data
-            // provider test suite
-            return;
-        }
-
-        if ($testSuite->isForRepeatedPhpt() || $testSuite->isForRetriedPhpt()) {
-            // PHPT tests do not register themselves with PassedTests
             return;
         }
 
@@ -448,8 +352,6 @@ final class Collector
     {
         $this->testErroredEvents[] = $event;
 
-        $this->forgetRetriedTest($event->test());
-
         if ($this->childProcessErrored) {
             return;
         }
@@ -462,18 +364,6 @@ final class Collector
     public function testFailed(Failed $event): void
     {
         $this->testFailedEvents[] = $event;
-
-        $this->forgetRetriedTest($event->test());
-    }
-
-    public function testAttemptErrored(AttemptErrored $event): void
-    {
-        $this->rememberRetriedTest($event->test());
-    }
-
-    public function testAttemptFailed(AttemptFailed $event): void
-    {
-        $this->rememberRetriedTest($event->test());
     }
 
     public function testMarkedIncomplete(MarkedIncomplete $event): void
@@ -515,8 +405,6 @@ final class Collector
             return;
         }
 
-        $this->registerDeprecationByTrigger($event);
-
         $id = $this->issueId($event);
 
         if (!isset($this->deprecations[$id])) {
@@ -545,8 +433,6 @@ final class Collector
 
             return;
         }
-
-        $this->registerDeprecationByTrigger($event);
 
         $id = $this->issueId($event);
 
@@ -738,76 +624,19 @@ final class Collector
         $this->testTriggeredPhpunitWarningEvents[$event->test()->id()][] = $event;
     }
 
-    public function testRunnerTriggeredPhpunitDeprecation(TestRunnerDeprecationTriggered $event): void
+    public function testRunnerTriggeredDeprecation(TestRunnerDeprecationTriggered $event): void
     {
         $this->testRunnerTriggeredDeprecationEvents[] = $event;
     }
 
-    public function testRunnerTriggeredPhpunitNotice(TestRunnerNoticeTriggered $event): void
+    public function testRunnerTriggeredNotice(TestRunnerNoticeTriggered $event): void
     {
         $this->testRunnerTriggeredNoticeEvents[] = $event;
     }
 
-    public function testRunnerTriggeredPhpunitWarning(TestRunnerWarningTriggered $event): void
+    public function testRunnerTriggeredWarning(TestRunnerWarningTriggered $event): void
     {
         $this->testRunnerTriggeredWarningEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssueDeprecation(TestRunnerIssueDeprecationTriggered $event): void
-    {
-        if ($event->ignoredByFilter()) {
-            return;
-        }
-
-        $this->registerDeprecationByTrigger($event);
-
-        $this->testRunnerTriggeredIssueDeprecationEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssueError(TestRunnerIssueErrorTriggered $event): void
-    {
-        $this->testRunnerTriggeredIssueErrorEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssueNotice(TestRunnerIssueNoticeTriggered $event): void
-    {
-        $this->testRunnerTriggeredIssueNoticeEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssuePhpDeprecation(TestRunnerIssuePhpDeprecationTriggered $event): void
-    {
-        if ($event->ignoredByFilter()) {
-            return;
-        }
-
-        $this->registerDeprecationByTrigger($event);
-
-        $this->testRunnerTriggeredIssuePhpDeprecationEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssuePhpNotice(TestRunnerIssuePhpNoticeTriggered $event): void
-    {
-        $this->testRunnerTriggeredIssuePhpNoticeEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssuePhpWarning(TestRunnerIssuePhpWarningTriggered $event): void
-    {
-        $this->testRunnerTriggeredIssuePhpWarningEvents[] = $event;
-    }
-
-    public function testRunnerTriggeredIssueWarning(TestRunnerIssueWarningTriggered $event): void
-    {
-        $this->testRunnerTriggeredIssueWarningEvents[] = $event;
-    }
-
-    public function testRunnerTimeLimitExceeded(TimeLimitExceeded $event): void
-    {
-        $this->timeLimitExceededEvent = $event;
-    }
-
-    public function wasTimeLimitExceeded(): bool
-    {
-        return $this->timeLimitExceededEvent !== null;
     }
 
     public function childProcessErrored(ChildProcessErrored $event): void
@@ -815,139 +644,55 @@ final class Collector
         $this->childProcessErrored = true;
     }
 
-    public function numberOfErroredTests(): int
+    public function hasErroredTests(): bool
     {
-        return count($this->testErroredEvents);
+        return $this->testErroredEvents !== [];
     }
 
-    public function numberOfFailedTests(): int
+    public function hasFailedTests(): bool
     {
-        return count($this->testFailedEvents);
+        return $this->testFailedEvents !== [];
     }
 
-    public function numberOfRiskyTests(): int
+    public function hasRiskyTests(): bool
     {
-        return count($this->testConsideredRiskyEvents);
+        return $this->testConsideredRiskyEvents !== [];
     }
 
     /**
      * The tests of a test suite that is skipped, for instance because a
      * before-first-test method calls markTestSkipped(), are skipped tests, too.
      */
-    public function numberOfSkippedTests(): int
+    public function hasSkippedTests(): bool
     {
-        $numberOfSkippedTests = count($this->testSkippedEvents);
-
-        foreach ($this->testSuiteSkippedEvents as $event) {
-            $numberOfSkippedTests += $event->testSuite()->count();
-        }
-
-        return $numberOfSkippedTests;
+        return $this->testSuiteSkippedEvents !== [] || $this->testSkippedEvents !== [];
     }
 
-    public function numberOfIncompleteTests(): int
+    public function hasIncompleteTests(): bool
     {
-        return count($this->testMarkedIncompleteEvents);
+        return $this->testMarkedIncompleteEvents !== [];
     }
 
-    public function numberOfNotices(): int
+    public function hasDeprecations(): bool
     {
-        return count($this->notices) +
-               count($this->phpNotices);
+        return $this->deprecations !== [] ||
+               $this->phpDeprecations !== [] ||
+               $this->testTriggeredPhpunitDeprecationEvents !== [] ||
+               $this->testRunnerTriggeredDeprecationEvents !== [];
     }
 
-    public function numberOfWarnings(): int
+    public function hasNotices(): bool
     {
-        return count($this->warnings) +
-               count($this->phpWarnings) +
-               count($this->testTriggeredPhpunitWarningEvents) +
-               count($this->testRunnerTriggeredWarningEvents);
+        return $this->notices !== [] ||
+               $this->phpNotices !== [];
     }
 
-    private function rememberRetriedTest(Test $test): void
+    public function hasWarnings(): bool
     {
-        $id = $this->retriedTestId($test);
-
-        if ($id === null) {
-            return;
-        }
-
-        if (!isset($this->retriedTests[$id])) {
-            $this->retriedTests[$id] = 1;
-
-            return;
-        }
-
-        $this->retriedTests[$id]++;
-    }
-
-    private function forgetRetriedTest(Test $test): void
-    {
-        $id = $this->retriedTestId($test);
-
-        if ($id === null) {
-            return;
-        }
-
-        unset($this->retriedTests[$id]);
-    }
-
-    /**
-     * @return ?non-empty-string
-     */
-    private function retriedTestId(Test $test): ?string
-    {
-        if ($test->isTestMethod()) {
-            assert($test instanceof TestMethod);
-
-            return $this->logicalTestId($test);
-        }
-
-        if ($test->isPhpt()) {
-            return $test->file();
-        }
-
-        return null;
-    }
-
-    /**
-     * @return non-empty-string
-     */
-    private function logicalTestId(TestMethod $test): string
-    {
-        $id = $test->className() . '::' . $test->methodName();
-
-        if ($test->testData()->hasDataFromDataProvider()) {
-            $id .= '#' . $test->testData()->dataFromDataProvider()->dataSetName();
-        }
-
-        return $id;
-    }
-
-    private function registerTestMethodAsPassedIfNoRunFailedOrErrored(TestSuiteForRepeatedTestMethod|TestSuiteForTestMethodWithDataProvider $testSuite): void
-    {
-        assert(count($testSuite->tests()->asArray()) > 0);
-
-        $test = $testSuite->tests()->asArray()[0];
-
-        assert($test instanceof TestMethod);
-
-        foreach (array_merge($this->testFailedEvents, $this->testErroredEvents) as $event) {
-            if ($event instanceof AfterLastTestMethodFailed ||
-                $event instanceof BeforeFirstTestMethodFailed ||
-                $event instanceof AfterLastTestMethodErrored ||
-                $event instanceof BeforeFirstTestMethodErrored) {
-                continue;
-            }
-
-            if ($event->test()->isTestMethod() &&
-                $event->test()->className() === $test->className() &&
-                $event->test()->methodName() === $test->methodName()) {
-                return;
-            }
-        }
-
-        PassedTests::instance()->testMethodPassed($test, null);
+        return $this->warnings !== [] ||
+               $this->phpWarnings !== [] ||
+               $this->testTriggeredPhpunitWarningEvents !== [] ||
+               $this->testRunnerTriggeredWarningEvents !== [];
     }
 
     /**
@@ -956,32 +701,5 @@ final class Collector
     private function issueId(DeprecationTriggered|ErrorTriggered|NoticeTriggered|PhpDeprecationTriggered|PhpNoticeTriggered|PhpWarningTriggered|WarningTriggered $event): string
     {
         return implode(':', [$event->file(), $event->line(), $event->message()]);
-    }
-
-    private function registerDeprecationByTrigger(DeprecationTriggered|PhpDeprecationTriggered|TestRunnerIssueDeprecationTriggered|TestRunnerIssuePhpDeprecationTriggered $event): void
-    {
-        $id = implode(':', [$event->file(), $event->line(), $event->message()]);
-
-        assert($id !== '');
-
-        if ($event->trigger()->isSelf()) {
-            $this->deprecationIdsByTrigger['self'][$id] = true;
-
-            return;
-        }
-
-        if ($event->trigger()->isDirect()) {
-            $this->deprecationIdsByTrigger['direct'][$id] = true;
-
-            return;
-        }
-
-        if ($event->trigger()->isIndirect()) {
-            $this->deprecationIdsByTrigger['indirect'][$id] = true;
-
-            return;
-        }
-
-        $this->deprecationIdsByTrigger['unknown'][$id] = true;
     }
 }

@@ -15,7 +15,9 @@ use function file;
 use function is_file;
 use function preg_replace;
 use function sha1;
+use function str_replace;
 use PHPUnit\Runner\FileDoesNotExistException;
+use PHPUnit\Util\Xml;
 
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
@@ -152,15 +154,21 @@ final readonly class Issue
      * These are removed so that the description does not depend on where the code is
      * located and can be stored in the XML document of the baseline.
      *
-     * @param non-empty-string $description
+     * @psalm-param non-empty-string $description
      *
-     * @return non-empty-string
+     * @psalm-return non-empty-string
      */
     private static function normalizeDescription(string $description): string
     {
         $normalizedDescription = preg_replace('/@anonymous\x00.*?:\d+\$[0-9a-f]+/', '@anonymous', $description);
 
-        assert($normalizedDescription !== null && $normalizedDescription !== '');
+        assert($normalizedDescription !== null);
+
+        // The description must be the same before it is written to and after it
+        // is read from an XML document, and XML parsers normalize line endings
+        $normalizedDescription = str_replace(["\r\n", "\r"], "\n", Xml::sanitize($normalizedDescription));
+
+        assert($normalizedDescription !== '');
 
         return $normalizedDescription;
     }

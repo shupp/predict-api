@@ -13,10 +13,10 @@
  * Author:
  * - Abdifatah Abdilahi(@abdifatahz)
  */
-return [
+return array_replace_recursive(require __DIR__.'/en.php', [
     'year' => ':count sanad|:count sanadood',
     'a_year' => 'sanad|:count sanadood',
-    'y' => '{1}:countsn|{0}:countsns|]1,Inf[:countsn',
+    'y' => '{1}:countsn|{0}:countsns|[-Inf,Inf]:countsn',
     'month' => ':count bil|:count bilood',
     'a_month' => 'bil|:count bilood',
     'm' => ':countbil',
@@ -52,7 +52,7 @@ return [
     'period_interval' => ':interval kasta',
     'period_start_date' => 'laga bilaabo :date',
     'period_end_date' => 'ilaa :date',
-    'months' => ['Janaayo', 'Febraayo', 'Abriil', 'Maajo', 'Juun', 'Luuliyo', 'Agoosto', 'Sebteembar', 'Oktoobar', 'Nofeembar', 'Diseembar'],
+    'months' => ['Janaayo', 'Febraayo', 'Maarso', 'Abriil', 'Maajo', 'Juun', 'Luuliyo', 'Agoosto', 'Sebteembar', 'Oktoobar', 'Nofeembar', 'Diseembar'],
     'months_short' => ['Jan', 'Feb', 'Mar', 'Abr', 'Mjo', 'Jun', 'Lyo', 'Agt', 'Seb', 'Okt', 'Nof', 'Dis'],
     'weekdays' => ['Axad', 'Isniin', 'Talaada', 'Arbaca', 'Khamiis', 'Jimce', 'Sabti'],
     'weekdays_short' => ['Axd', 'Isn', 'Tal', 'Arb', 'Kha', 'Jim', 'Sbt'],
@@ -71,4 +71,4 @@ return [
         'lastWeek' => '[Hore] dddd [Markay ahayd] LT',
         'sameElse' => 'L',
     ],
-];
+]);

@@ -9,86 +9,32 @@
  */
 namespace SebastianBergmann\CodeCoverage\Data;
 
+use function array_diff;
 use function array_diff_key;
+use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
-use function array_is_list;
 use function array_map;
-use function assert;
+use function count;
 use function explode;
 use function file_get_contents;
 use function in_array;
 use function is_file;
-use function preg_replace;
+use function range;
 use function str_ends_with;
-use function str_starts_with;
+use function strpos;
+use function substr;
 use function trim;
 use SebastianBergmann\CodeCoverage\Driver\Driver;
+use SebastianBergmann\CodeCoverage\Driver\XdebugDriver;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\FileAnalyser;
 
 /**
- * The types defined here are the contract for the raw code coverage data
- * that drivers must produce.
- *
- * Line coverage (LinesCoverageType) maps line numbers to Driver::LINE_NOT_EXECUTABLE (-2),
- * Driver::LINE_NOT_EXECUTED (-1), or a value >= Driver::LINE_EXECUTED (1). Drivers whose
- * collectsHitCounts() method returns true report how often a line was executed; other
- * drivers report 1 for "executed at least once".
- *
- * The hit value of a branch or path is Driver::BRANCH_NOT_HIT (0) or a value >=
- * Driver::BRANCH_HIT (1), the number of times the branch or path was traversed. It is an
- * exact traversal count only when collectsHitCounts() returns true.
- *
- * Function coverage (FunctionsCoverageType) is keyed "Namespace\Class->method" for
- * methods, "Namespace\function" for functions, and "{main}" for code that is not part of
- * a function or method.
- *
- * op_start and op_end of a branch are opcode indexes for drivers with opcode granularity;
- * drivers without it fill in 0 for both. Consumers must not assign meaning to these
- * values beyond identity and ordering.
- *
- * out and out_hit of a branch describe the edges to successor branches. They are optional
- * for drivers that do not model a branch graph: empty arrays are valid, reports that
- * render a control flow graph degrade gracefully.
- *
- * line_start <= line_end is an invariant of BranchCoverageType. Xdebug reports loop
- * back-edge branches with line_start > line_end; fromXdebugWithPathCoverage(),
- * fromXdebugWithBranchCoverage(), and fromLineAndBranchCoverage() normalize them, so
- * consumers do not have to.
- *
- * The stripping of the trait method suffix that Xdebug appends to function keys
- * ("Foo->bar{trait-method:...}") happens in fromXdebugWithPathCoverage() and
- * fromXdebugWithBranchCoverage() and is not part of this contract: data passed to
- * fromLineAndBranchCoverage() must already use canonical function keys.
- *
  * @internal This class is not covered by the backward compatibility promise for phpunit/php-code-coverage
  *
- * @no-named-arguments Parameter names are not covered by the backward compatibility promise for phpunit/php-code-coverage
- *
- * @phpstan-type LinesCoverageType array<positive-int, int>
- * @phpstan-type BranchCoverageType array{
- *     op_start: int,
- *     op_end: int,
- *     line_start: int,
- *     line_end: int,
- *     hit: int,
- *     out: array<int, int>,
- *     out_hit: array<int, int>,
- * }
- * @phpstan-type PathCoverageType array{
- *     path: array<int, int>,
- *     hit: int,
- * }
- * @phpstan-type FunctionCoverageType array{
- *     branches: array<int, BranchCoverageType>,
- *     paths: array<int, PathCoverageType>,
- * }
- * @phpstan-type FunctionsCoverageType array<non-empty-string, FunctionCoverageType>
- * @phpstan-type PathAndBranchesCoverageType array{
- *     lines: LinesCoverageType,
- *     functions: FunctionsCoverageType,
- * }
- * @phpstan-type CodeCoverageWithoutPathCoverageType array<non-empty-string, LinesCoverageType>
- * @phpstan-type CodeCoverageWithPathCoverageType array<non-empty-string, PathAndBranchesCoverageType>
+ * @phpstan-import-type XdebugFunctionsCoverageType from XdebugDriver
+ * @phpstan-import-type XdebugCodeCoverageWithoutPathCoverageType from XdebugDriver
+ * @phpstan-import-type XdebugCodeCoverageWithPathCoverageType from XdebugDriver
  */
 final class RawCodeCoverageData
 {
@@ -98,114 +44,65 @@ final class RawCodeCoverageData
     private static array $emptyLineCache = [];
 
     /**
-     * @var CodeCoverageWithoutPathCoverageType
+     * @var XdebugCodeCoverageWithoutPathCoverageType
      */
     private array $lineCoverage;
 
     /**
-     * @var array<non-empty-string, FunctionsCoverageType>
+     * @var array<string, XdebugFunctionsCoverageType>
      */
     private array $functionCoverage;
 
     /**
-     * @param CodeCoverageWithoutPathCoverageType $rawCoverage
+     * @param XdebugCodeCoverageWithoutPathCoverageType $rawCoverage
      */
-    public static function fromLineCoverage(array $rawCoverage): self
+    public static function fromXdebugWithoutPathCoverage(array $rawCoverage): self
     {
         return new self($rawCoverage, []);
     }
 
     /**
-     * @param CodeCoverageWithPathCoverageType $rawCoverage
+     * @param XdebugCodeCoverageWithPathCoverageType $rawCoverage
      */
     public static function fromXdebugWithPathCoverage(array $rawCoverage): self
     {
-        [$lineCoverage, $functionCoverage] = self::processXdebugPathAndBranchCoverage($rawCoverage);
-
-        return new self($lineCoverage, $functionCoverage);
-    }
-
-    /**
-     * Xdebug has no mode that collects branch coverage without also collecting
-     * path coverage. When only branch coverage was requested, the path coverage
-     * information that Xdebug reports along with it is discarded here.
-     *
-     * @param CodeCoverageWithPathCoverageType $rawCoverage
-     */
-    public static function fromXdebugWithBranchCoverage(array $rawCoverage): self
-    {
-        [$lineCoverage, $rawFunctionCoverage] = self::processXdebugPathAndBranchCoverage($rawCoverage);
-
+        $lineCoverage     = [];
         $functionCoverage = [];
 
-        foreach ($rawFunctionCoverage as $file => $functions) {
-            $functionCoverage[$file] = [];
+        foreach ($rawCoverage as $file => $fileCoverageData) {
+            // Xdebug annotates the function name of traits, strip that off
+            foreach ($fileCoverageData['functions'] as $existingKey => $data) {
+                $position = strpos($existingKey, '{trait-method:');
 
-            foreach ($functions as $functionKey => $functionData) {
-                $functionData['paths'] = [];
+                if ($position === false || $position === 0 || !str_ends_with($existingKey, '}')) {
+                    continue;
+                }
 
-                $functionCoverage[$file][$functionKey] = $functionData;
+                $fileCoverageData['functions'][substr($existingKey, 0, $position)] = $data;
+
+                unset($fileCoverageData['functions'][$existingKey]);
             }
+
+            $lineCoverage[$file]     = $fileCoverageData['lines'];
+            $functionCoverage[$file] = $fileCoverageData['functions'];
         }
 
         return new self($lineCoverage, $functionCoverage);
     }
 
-    /**
-     * @param CodeCoverageWithoutPathCoverageType            $lineCoverage
-     * @param array<non-empty-string, FunctionsCoverageType> $functionCoverage
-     */
-    public static function fromLineAndBranchCoverage(array $lineCoverage, array $functionCoverage): self
-    {
-        // Producers may pass Xdebug-shaped loop back-edge branches with
-        // line_start > line_end; establish the line_start <= line_end
-        // invariant that the line-based filtering relies on
-        foreach ($functionCoverage as $file => $functions) {
-            foreach ($functions as $functionKey => $functionData) {
-                $normalized = false;
-
-                foreach ($functionData['branches'] as $branchId => $branch) {
-                    if ($branch['line_start'] > $branch['line_end']) {
-                        $lineStart            = $branch['line_start'];
-                        $branch['line_start'] = $branch['line_end'];
-                        $branch['line_end']   = $lineStart;
-
-                        $functionData['branches'][$branchId] = $branch;
-                        $normalized                          = true;
-                    }
-                }
-
-                if ($normalized) {
-                    $functionCoverage[$file][$functionKey] = $functionData;
-                }
-            }
-        }
-
-        return new self($lineCoverage, $functionCoverage);
-    }
-
-    /**
-     * @param non-empty-string $filename
-     */
     public static function fromUncoveredFile(string $filename, FileAnalyser $analyser): self
     {
-        $analysisResult = $analyser->analyse($filename);
-
         $lineCoverage = array_map(
             static fn (): int => Driver::LINE_NOT_EXECUTED,
-            $analysisResult->executableLines(),
+            $analyser->analyse($filename)->executableLines(),
         );
-
-        foreach ($analysisResult->deadLines() as $line => $_) {
-            $lineCoverage[$line] = Driver::LINE_NOT_EXECUTABLE;
-        }
 
         return new self([$filename => $lineCoverage], []);
     }
 
     /**
-     * @param CodeCoverageWithoutPathCoverageType            $lineCoverage
-     * @param array<non-empty-string, FunctionsCoverageType> $functionCoverage
+     * @param XdebugCodeCoverageWithoutPathCoverageType  $lineCoverage
+     * @param array<string, XdebugFunctionsCoverageType> $functionCoverage
      */
     private function __construct(array $lineCoverage, array $functionCoverage)
     {
@@ -219,7 +116,7 @@ final class RawCodeCoverageData
     }
 
     /**
-     * @return CodeCoverageWithoutPathCoverageType
+     * @return XdebugCodeCoverageWithoutPathCoverageType
      */
     public function lineCoverage(): array
     {
@@ -227,7 +124,7 @@ final class RawCodeCoverageData
     }
 
     /**
-     * @return array<non-empty-string, FunctionsCoverageType>
+     * @return array<string, XdebugFunctionsCoverageType>
      */
     public function functionCoverage(): array
     {
@@ -240,59 +137,22 @@ final class RawCodeCoverageData
     }
 
     /**
-     * @param array<positive-int, mixed> $lines keyed by line number
+     * @param int[] $lines
      */
     public function keepLineCoverageDataOnlyForLines(string $filename, array $lines): void
     {
-        // A non-empty list means the caller passed line numbers as values,
-        // the contract of this method before version 14.3 of this library
-        assert($lines === [] || !array_is_list($lines));
-
         if (!isset($this->lineCoverage[$filename])) {
             return;
         }
 
         $this->lineCoverage[$filename] = array_intersect_key(
             $this->lineCoverage[$filename],
-            $lines,
+            array_flip($lines),
         );
     }
 
     /**
-     * @param non-empty-string           $filename
-     * @param array<positive-int, mixed> $lines    keyed by line number
-     */
-    public function addMissingExecutableLines(string $filename, array $lines): void
-    {
-        if (!isset($this->lineCoverage[$filename])) {
-            return;
-        }
-
-        foreach ($lines as $line => $_) {
-            if (!isset($this->lineCoverage[$filename][$line])) {
-                $this->lineCoverage[$filename][$line] = Driver::LINE_NOT_EXECUTED;
-            }
-        }
-    }
-
-    /**
-     * @param non-empty-string          $filename
-     * @param array<positive-int, true> $lines
-     */
-    public function markLinesAsNotExecutable(string $filename, array $lines): void
-    {
-        if (!isset($this->lineCoverage[$filename])) {
-            return;
-        }
-
-        foreach ($lines as $line => $_) {
-            $this->lineCoverage[$filename][$line] = Driver::LINE_NOT_EXECUTABLE;
-        }
-    }
-
-    /**
-     * @param non-empty-string         $filename
-     * @param array<positive-int, int> $linesToBranchMap
+     * @param int[] $linesToBranchMap
      */
     public function markExecutableLineByBranch(string $filename, array $linesToBranchMap): void
     {
@@ -300,82 +160,62 @@ final class RawCodeCoverageData
             return;
         }
 
-        $lineCoverage = $this->lineCoverage[$filename];
+        $linesByBranch = [];
 
-        // All lines of a branch share the status of the first line of that
-        // branch that was executed. When no line of a branch was executed,
-        // they share the status of the last line of that branch, which is
-        // the status the lines before it were overwritten with.
-        $statusByBranch = [];
+        foreach ($linesToBranchMap as $line => $branch) {
+            $linesByBranch[$branch][] = $line;
+        }
 
-        foreach ($lineCoverage as $line => $lineStatus) {
+        foreach ($this->lineCoverage[$filename] as $line => $lineStatus) {
             if (!isset($linesToBranchMap[$line])) {
                 continue;
             }
 
             $branch = $linesToBranchMap[$line];
-            $status = $statusByBranch[$branch] ?? null;
 
-            if ($status !== null && $status >= Driver::LINE_EXECUTED) {
+            if (!isset($linesByBranch[$branch])) {
                 continue;
             }
 
-            $statusByBranch[$branch] = $lineStatus;
+            foreach ($linesByBranch[$branch] as $lineInBranch) {
+                $this->lineCoverage[$filename][$lineInBranch] = $lineStatus;
+            }
+
+            if (Driver::LINE_EXECUTED === $lineStatus) {
+                unset($linesByBranch[$branch]);
+            }
         }
-
-        foreach ($linesToBranchMap as $line => $branch) {
-            if (!isset($statusByBranch[$branch])) {
-                continue;
-            }
-
-            $status = $lineCoverage[$line] ?? null;
-
-            // A line that was executed keeps its own hit count; propagating
-            // another line's count would discard real data of drivers that
-            // collect hit counts
-            if ($status !== null && $status >= Driver::LINE_EXECUTED) {
-                continue;
-            }
-
-            $lineCoverage[$line] = $statusByBranch[$branch];
-        }
-
-        $this->lineCoverage[$filename] = $lineCoverage;
     }
 
     /**
-     * @param array<positive-int, mixed> $lines keyed by line number
+     * @param int[] $lines
      */
     public function keepFunctionCoverageDataOnlyForLines(string $filename, array $lines): void
     {
-        // A non-empty list means the caller passed line numbers as values,
-        // the contract of this method before version 14.3 of this library
-        assert($lines === [] || !array_is_list($lines));
-
         if (!isset($this->functionCoverage[$filename])) {
             return;
         }
 
         foreach ($this->functionCoverage[$filename] as $functionName => $functionData) {
             foreach ($functionData['branches'] as $branchId => $branch) {
-                if ($this->branchIsConfinedToLines($branch, $lines)) {
-                    continue;
-                }
+                if (count(array_diff(range($branch['line_start'], $branch['line_end']), $lines)) > 0) {
+                    unset($this->functionCoverage[$filename][$functionName]['branches'][$branchId]);
 
-                $this->removeBranchAndDependentPaths($filename, $functionName, $branchId, $functionData);
+                    foreach ($functionData['paths'] as $pathId => $path) {
+                        if (in_array($branchId, $path['path'], true)) {
+                            unset($this->functionCoverage[$filename][$functionName]['paths'][$pathId]);
+                        }
+                    }
+                }
             }
         }
     }
 
     /**
-     * @param array<int, mixed> $lines keyed by line number
+     * @param int[] $lines
      */
     public function removeCoverageDataForLines(string $filename, array $lines): void
     {
-        // A non-empty list means the caller passed line numbers as values,
-        // the contract of this method before version 14.3 of this library
-        assert($lines === [] || !array_is_list($lines));
-
         if ($lines === []) {
             return;
         }
@@ -386,17 +226,21 @@ final class RawCodeCoverageData
 
         $this->lineCoverage[$filename] = array_diff_key(
             $this->lineCoverage[$filename],
-            $lines,
+            array_flip($lines),
         );
 
         if (isset($this->functionCoverage[$filename])) {
             foreach ($this->functionCoverage[$filename] as $functionName => $functionData) {
                 foreach ($functionData['branches'] as $branchId => $branch) {
-                    if (!$this->branchTouchesLines($branch, $lines)) {
-                        continue;
-                    }
+                    if (count(array_intersect($lines, range($branch['line_start'], $branch['line_end']))) > 0) {
+                        unset($this->functionCoverage[$filename][$functionName]['branches'][$branchId]);
 
-                    $this->removeBranchAndDependentPaths($filename, $functionName, $branchId, $functionData);
+                        foreach ($functionData['paths'] as $pathId => $path) {
+                            if (in_array($branchId, $path['path'], true)) {
+                                unset($this->functionCoverage[$filename][$functionName]['paths'][$pathId]);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -420,53 +264,6 @@ final class RawCodeCoverageData
     }
 
     /**
-     * @param BranchCoverageType $branch
-     * @param array<int, mixed>  $lines  keyed by line number
-     */
-    private function branchIsConfinedToLines(array $branch, array $lines): bool
-    {
-        for ($line = $branch['line_start']; $line <= $branch['line_end']; $line++) {
-            if (!isset($lines[$line])) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * @param BranchCoverageType $branch
-     * @param array<int, mixed>  $lines  keyed by line number
-     */
-    private function branchTouchesLines(array $branch, array $lines): bool
-    {
-        for ($line = $branch['line_start']; $line <= $branch['line_end']; $line++) {
-            if (isset($lines[$line])) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Removes a branch and every path that traverses it.
-     *
-     * @param non-empty-string     $functionName
-     * @param FunctionCoverageType $functionData the snapshot whose paths are searched for the branch
-     */
-    private function removeBranchAndDependentPaths(string $filename, string $functionName, int $branchId, array $functionData): void
-    {
-        unset($this->functionCoverage[$filename][$functionName]['branches'][$branchId]);
-
-        foreach ($functionData['paths'] as $pathId => $path) {
-            if (in_array($branchId, $path['path'], true)) {
-                unset($this->functionCoverage[$filename][$functionName]['paths'][$pathId]);
-            }
-        }
-    }
-
-    /**
      * @return array<int>
      */
     private function getEmptyLinesForFile(string $filename): array
@@ -474,10 +271,8 @@ final class RawCodeCoverageData
         if (!isset(self::$emptyLineCache[$filename])) {
             self::$emptyLineCache[$filename] = [];
 
-            $sourceCode = is_file($filename) ? file_get_contents($filename) : false;
-
-            if ($sourceCode !== false) {
-                $sourceLines = explode("\n", $sourceCode);
+            if (is_file($filename)) {
+                $sourceLines = explode("\n", file_get_contents($filename));
 
                 foreach ($sourceLines as $line => $source) {
                     if (trim($source) === '') {
@@ -488,51 +283,5 @@ final class RawCodeCoverageData
         }
 
         return self::$emptyLineCache[$filename];
-    }
-
-    /**
-     * @param CodeCoverageWithPathCoverageType $rawCoverage
-     *
-     * @return array{CodeCoverageWithoutPathCoverageType, array<non-empty-string, FunctionsCoverageType>}
-     */
-    private static function processXdebugPathAndBranchCoverage(array $rawCoverage): array
-    {
-        $lineCoverage     = [];
-        $functionCoverage = [];
-
-        foreach ($rawCoverage as $file => $fileCoverageData) {
-            // Xdebug annotates the function name of traits, strip that off
-            foreach ($fileCoverageData['functions'] as $existingKey => $data) {
-                if (str_ends_with($existingKey, '}') && !str_starts_with($existingKey, '{')) { // don't want to catch {main}
-                    $newKey = preg_replace('/\{.*}$/', '', $existingKey);
-
-                    if ($newKey === null || $newKey === '') {
-                        continue;
-                    }
-
-                    $fileCoverageData['functions'][$newKey] = $data;
-
-                    unset($fileCoverageData['functions'][$existingKey]);
-                }
-            }
-
-            // Xdebug reports loop back-edge branches with line_start > line_end
-            foreach ($fileCoverageData['functions'] as $functionKey => $functionData) {
-                foreach ($functionData['branches'] as $branchId => $branch) {
-                    if ($branch['line_start'] > $branch['line_end']) {
-                        $lineStart            = $branch['line_start'];
-                        $branch['line_start'] = $branch['line_end'];
-                        $branch['line_end']   = $lineStart;
-
-                        $fileCoverageData['functions'][$functionKey]['branches'][$branchId] = $branch;
-                    }
-                }
-            }
-
-            $lineCoverage[$file]     = $fileCoverageData['lines'];
-            $functionCoverage[$file] = $fileCoverageData['functions'];
-        }
-
-        return [$lineCoverage, $functionCoverage];
     }
 }

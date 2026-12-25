@@ -22,10 +22,8 @@ interface HeaderInterface
      * Sets the body.
      *
      * The type depends on the Header concrete class.
-     *
-     * @return void
      */
-    public function setBody(mixed $body);
+    public function setBody(mixed $body): void;
 
     /**
      * Gets the body.
@@ -34,26 +32,17 @@ interface HeaderInterface
      */
     public function getBody(): mixed;
 
-    /**
-     * @return void
-     */
-    public function setCharset(string $charset);
+    public function setCharset(string $charset): void;
 
     public function getCharset(): ?string;
 
-    /**
-     * @return void
-     */
-    public function setLanguage(string $lang);
+    public function setLanguage(string $lang): void;
 
     public function getLanguage(): ?string;
 
     public function getName(): string;
 
-    /**
-     * @return void
-     */
-    public function setMaxLineLength(int $lineLength);
+    public function setMaxLineLength(int $lineLength): void;
 
     public function getMaxLineLength(): int;
 
@@ -65,7 +54,7 @@ interface HeaderInterface
     /**
      * Gets the header's body, prepared for folding into a final header value.
      *
-     * This is not necessarily RFC 2822 compliant since folding white space is
+     * This is not necessarily RFC 5322 compliant since folding white space is
      * not added at this stage (see {@link toString()} for that).
      */
     public function getBodyAsString(): string;

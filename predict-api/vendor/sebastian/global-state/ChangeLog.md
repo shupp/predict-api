@@ -2,17 +2,25 @@
 
 All notable changes in `sebastian/global-state` are documented in this file using the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
 
-## [9.0.1] - 2026-06-01
+## [8.0.5] - 2026-12-25
 
 ### Fixed
 
-* Constant names were not escaped when exporting them to code
+* `Restorer::restoreGlobalVariables()` did not restore elements with integer keys of super-global arrays
+* `Snapshot` could not be created when a global variable with an integer name, `$GLOBALS[5]` for instance, existed
+* `Restorer::restoreGlobalVariables()` did not restore global variables that were unset after the snapshot was taken
+* `Restorer::restoreGlobalVariables()` did not restore super-global arrays that were unset, or replaced with a value that is not an array, after the snapshot was taken
+* `Snapshot` did not contain user-defined classes and interfaces, nor their static properties, that were declared before an alias for an internal class or interface was created
+* `Snapshot` could not be created when the value of a global variable or static property was a closed resource
+* `Snapshot` and `CodeExporter` recursed until no memory was left when the value of a global variable or static property was, or contained, an array that contains itself
 
-## [9.0.0] - 2026-02-06
+## [8.0.4] - 2026-12-25
 
-### Removed
+### Fixed
 
-* This component is no longer supported on PHP 8.3
+* `Restorer::restoreStaticProperties()` reset static properties to their default value when a class that inherits them was loaded after the snapshot was taken
+* Excluded static properties were backed up and restored when a class that inherits them was loaded
+* `Restorer::restoreStaticProperties()` did not reset static properties with default value `null` of classes that were loaded after the snapshot was taken
 
 ## [8.0.3] - 2026-06-01
 
@@ -146,8 +154,8 @@ All notable changes in `sebastian/global-state` are documented in this file usin
 
 * This component is no longer supported on PHP 7.0 and PHP 7.1
 
-[9.0.1]: https://github.com/sebastianbergmann/global-state/compare/9.0.0...9.0.1
-[9.0.0]: https://github.com/sebastianbergmann/global-state/compare/8.0...9.0.0
+[8.0.5]: https://github.com/sebastianbergmann/global-state/compare/8.0.4...8.0.5
+[8.0.4]: https://github.com/sebastianbergmann/global-state/compare/8.0.3...8.0.4
 [8.0.3]: https://github.com/sebastianbergmann/global-state/compare/8.0.2...8.0.3
 [8.0.2]: https://github.com/sebastianbergmann/global-state/compare/8.0.1...8.0.2
 [8.0.1]: https://github.com/sebastianbergmann/global-state/compare/8.0.0...8.0.1

@@ -25,7 +25,7 @@ return [
     'a_month' => '{1}бір ай|:count ай',
     'm' => ':count ай',
     'week' => ':count апта',
-    'a_week' => '{1}бір апта',
+    'a_week' => '{1}бір апта|:count апта',
     'w' => ':count ап.',
     'day' => ':count күн',
     'a_day' => '{1}бір күн|:count күн',
@@ -66,7 +66,7 @@ return [
         'lastWeek' => '[Өткен аптаның] dddd [сағат] LT',
         'sameElse' => 'L',
     ],
-    'ordinal' => function ($number) {
+    'ordinal' => static function ($number) {
         static $suffixes = [
             0 => '-ші',
             1 => '-ші',

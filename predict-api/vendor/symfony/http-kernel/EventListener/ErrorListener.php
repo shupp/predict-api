@@ -33,31 +33,22 @@ use Symfony\Component\HttpKernel\Log\DebugLoggerConfigurator;
  */
 class ErrorListener implements EventSubscriberInterface
 {
-    protected $controller;
-    protected $logger;
-    protected $debug;
     /**
-     * @var array<class-string, array{log_level: string|null, status_code: int<100,599>|null}>
+     * @param array<class-string, array{log_level: string|null, status_code: int<100,599>|null, log_channel: string|null}> $exceptionsMapping
      */
-    protected $exceptionsMapping;
-
-    /**
-     * @param array<class-string, array{log_level: string|null, status_code: int<100,599>|null}> $exceptionsMapping
-     */
-    public function __construct(string|object|array|null $controller, ?LoggerInterface $logger = null, bool $debug = false, array $exceptionsMapping = [])
-    {
-        $this->controller = $controller;
-        $this->logger = $logger;
-        $this->debug = $debug;
-        $this->exceptionsMapping = $exceptionsMapping;
+    public function __construct(
+        protected string|object|array|null $controller,
+        protected ?LoggerInterface $logger = null,
+        protected bool $debug = false,
+        protected array $exceptionsMapping = [],
+        protected array $loggers = [],
+    ) {
     }
 
-    /**
-     * @return void
-     */
-    public function logKernelException(ExceptionEvent $event)
+    public function logKernelException(ExceptionEvent $event): void
     {
         $originalThrowable = $throwable = $event->getThrowable();
+        $logChannel = $this->resolveLogChannel($throwable);
 
         foreach ($this->exceptionsMapping as $class => $config) {
             if (!$throwable instanceof $class || !$config['status_code']) {
@@ -65,40 +56,31 @@ class ErrorListener implements EventSubscriberInterface
             }
             if (!$throwable instanceof HttpExceptionInterface || $throwable->getStatusCode() !== $config['status_code']) {
                 $headers = $throwable instanceof HttpExceptionInterface ? $throwable->getHeaders() : [];
-                $throwable = new HttpException($config['status_code'], $throwable->getMessage(), $throwable, $headers);
+                $throwable = HttpException::fromStatusCode($config['status_code'], $throwable->getMessage(), $throwable, $headers);
                 $event->setThrowable($throwable);
             }
             break;
         }
 
         // There's no specific status code defined in the configuration for this exception
-        if (!$throwable instanceof HttpExceptionInterface) {
-            $class = new \ReflectionClass($throwable);
-
-            do {
-                if ($attributes = $class->getAttributes(WithHttpStatus::class, \ReflectionAttribute::IS_INSTANCEOF)) {
-                    /** @var WithHttpStatus $instance */
-                    $instance = $attributes[0]->newInstance();
-
-                    $throwable = new HttpException($instance->statusCode, $throwable->getMessage(), $throwable, $instance->headers);
-                    $event->setThrowable($throwable);
-                    break;
-                }
-            } while ($class = $class->getParentClass());
+        if (!$throwable instanceof HttpExceptionInterface && $withHttpStatus = $this->getInheritedAttribute($throwable::class, WithHttpStatus::class)) {
+            $throwable = HttpException::fromStatusCode($withHttpStatus->statusCode, $throwable->getMessage(), $throwable, $withHttpStatus->headers);
+            $event->setThrowable($throwable);
         }
 
         $logLevel = $this->resolveLogLevel($originalThrowable, $throwable);
-        $e = FlattenException::createFromThrowable($throwable);
+        $e = (new FlattenException())->setMessage($throwable->getMessage());
 
-        $this->logException($throwable, \sprintf('Uncaught PHP Exception %s: "%s" at %s line %s', $e->getClass(), $e->getMessage(), basename($e->getFile()), $e->getLine()), $logLevel);
+        $this->logException($throwable, \sprintf('Uncaught PHP Exception %s: "%s" at %s line %s', get_debug_type($throwable), $e->getMessage(), basename($throwable->getFile()), $throwable->getLine()), $logLevel, $logChannel);
     }
 
-    /**
-     * @return void
-     */
-    public function onKernelException(ExceptionEvent $event)
+    public function onKernelException(ExceptionEvent $event): void
     {
         if (null === $this->controller) {
+            return;
+        }
+
+        if (!$this->debug && $event->isKernelTerminating()) {
             return;
         }
 
@@ -116,9 +98,9 @@ class ErrorListener implements EventSubscriberInterface
         try {
             $response = $event->getKernel()->handle($request, HttpKernelInterface::SUB_REQUEST, false);
         } catch (\Exception $e) {
-            $f = FlattenException::createFromThrowable($e);
+            $f = (new FlattenException())->setMessage($e->getMessage());
 
-            $this->logException($e, \sprintf('Exception thrown when handling an exception (%s: %s at %s line %s)', $f->getClass(), $f->getMessage(), basename($e->getFile()), $e->getLine()));
+            $this->logException($e, \sprintf('Exception thrown when handling an exception (%s: %s at %s line %s)', get_debug_type($e), $f->getMessage(), basename($e->getFile()), $e->getLine()));
 
             $prev = $e;
             do {
@@ -147,10 +129,7 @@ class ErrorListener implements EventSubscriberInterface
         }
     }
 
-    /**
-     * @return void
-     */
-    public function onControllerArguments(ControllerArgumentsEvent $event)
+    public function onControllerArguments(ControllerArgumentsEvent $event): void
     {
         $e = $event->getRequest()->attributes->get('exception');
 
@@ -180,18 +159,20 @@ class ErrorListener implements EventSubscriberInterface
         ];
     }
 
-    /**
-     * Logs an exception.
-     */
-    protected function logException(\Throwable $exception, string $message, ?string $logLevel = null): void
+    protected function logException(\Throwable $exception, string $message, ?string $logLevel = null, ?string $logChannel = null): void
     {
-        if (null === $this->logger) {
-            return;
-        }
+        $logChannel ??= $this->resolveLogChannel($exception);
+
+        // Keep placeholders in the message literal when logging the exception context.
+        $message = str_replace('{exception}', '{ exception }', $message);
 
         $logLevel ??= $this->resolveLogLevel($exception);
 
-        $this->logger->log($logLevel, $message, ['exception' => $exception]);
+        if (!$logger = $this->getLogger($logChannel)) {
+            return;
+        }
+
+        $logger->log($logLevel, $message, ['exception' => $exception]);
     }
 
     /**
@@ -205,16 +186,9 @@ class ErrorListener implements EventSubscriberInterface
             }
         }
 
-        $class = new \ReflectionClass($throwable);
-
-        do {
-            if ($attributes = $class->getAttributes(WithLogLevel::class)) {
-                /** @var WithLogLevel $instance */
-                $instance = $attributes[0]->newInstance();
-
-                return $instance->level;
-            }
-        } while ($class = $class->getParentClass());
+        if ($withLogLevel = $this->getInheritedAttribute($throwable::class, WithLogLevel::class)) {
+            return $withLogLevel->level;
+        }
 
         $throwable = $convertedThrowable ?? $throwable;
 
@@ -222,7 +196,18 @@ class ErrorListener implements EventSubscriberInterface
             return LogLevel::CRITICAL;
         }
 
-        return LogLevel::ERROR;
+        return LogLevel::WARNING;
+    }
+
+    private function resolveLogChannel(\Throwable $throwable): ?string
+    {
+        foreach ($this->exceptionsMapping as $class => $config) {
+            if ($throwable instanceof $class && isset($config['log_channel'])) {
+                return $config['log_channel'];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -233,11 +218,57 @@ class ErrorListener implements EventSubscriberInterface
         $attributes = [
             '_controller' => $this->controller,
             'exception' => $exception,
-            'logger' => DebugLoggerConfigurator::getDebugLogger($this->logger),
+            'logger' => DebugLoggerConfigurator::getDebugLogger($this->getLogger($this->resolveLogChannel($exception))),
         ];
         $request = $request->duplicate(null, null, $attributes);
         $request->setMethod('GET');
 
         return $request;
+    }
+
+    /**
+     * @template T
+     *
+     * @param class-string<T> $attribute
+     *
+     * @return T|null
+     */
+    private function getInheritedAttribute(string $class, string $attribute): ?object
+    {
+        $class = new \ReflectionClass($class);
+        $interfaces = [];
+        $attributeReflector = null;
+        $parentInterfaces = [];
+        $ownInterfaces = [];
+
+        do {
+            if ($attributes = $class->getAttributes($attribute, \ReflectionAttribute::IS_INSTANCEOF)) {
+                $attributeReflector = $attributes[0];
+                $parentInterfaces = class_implements($class->name);
+                break;
+            }
+
+            $interfaces[] = class_implements($class->name);
+        } while ($class = $class->getParentClass());
+
+        while ($interfaces) {
+            $ownInterfaces = array_diff_key(array_pop($interfaces), $parentInterfaces);
+            $parentInterfaces += $ownInterfaces;
+
+            foreach ($ownInterfaces as $interface) {
+                $class = new \ReflectionClass($interface);
+
+                if ($attributes = $class->getAttributes($attribute, \ReflectionAttribute::IS_INSTANCEOF)) {
+                    $attributeReflector = $attributes[0];
+                }
+            }
+        }
+
+        return $attributeReflector?->newInstance();
+    }
+
+    private function getLogger(?string $logChannel): ?LoggerInterface
+    {
+        return $logChannel ? $this->loggers[$logChannel] ?? $this->logger : $this->logger;
     }
 }

@@ -9,17 +9,16 @@
  */
 namespace SebastianBergmann\CodeCoverage\Report\Xml;
 
+use SebastianBergmann\CodeCoverage\Util\Xml;
 use XMLWriter;
 
 /**
  * @internal This class is not covered by the backward compatibility promise for phpunit/php-code-coverage
- *
- * @no-named-arguments Parameter names are not covered by the backward compatibility promise for phpunit/php-code-coverage
  */
-final readonly class Coverage
+final class Coverage
 {
-    private XMLWriter $xmlWriter;
-    private string $line;
+    private readonly XMLWriter $xmlWriter;
+    private readonly string $line;
 
     public function __construct(
         XMLWriter $xmlWriter,
@@ -29,19 +28,15 @@ final readonly class Coverage
         $this->line      = $line;
     }
 
-    /**
-     * @param array<non-empty-string, positive-int> $tests map of test id to the number of times the test executed the line
-     */
     public function finalize(array $tests): void
     {
         $writer = $this->xmlWriter;
         $writer->startElement('line');
         $writer->writeAttribute('nr', $this->line);
 
-        foreach ($tests as $test => $count) {
+        foreach ($tests as $test) {
             $writer->startElement('covered');
-            $writer->writeAttribute('by', $test);
-            $writer->writeAttribute('count', (string) $count);
+            $writer->writeAttribute('by', Xml::sanitize($test));
             $writer->endElement();
         }
         $writer->endElement();

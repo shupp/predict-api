@@ -9,16 +9,6 @@
  * file that was distributed with this source code.
  */
 
-// @codeCoverageIgnoreStart
-use Symfony\Component\Translation\PluralizationRules;
-
-if (class_exists('Symfony\\Component\\Translation\\PluralizationRules')) {
-    PluralizationRules::set(static function ($number) {
-        return (($number % 10 == 1) && ($number % 100 != 11)) ? 0 : ((($number % 10 >= 2) && ($number % 10 <= 4) && (($number % 100 < 10) || ($number % 100 >= 20))) ? 1 : 2);
-    }, 'sh');
-}
-// @codeCoverageIgnoreEnd
-
 /*
  * Authors:
  * - Томица Кораћ
@@ -57,12 +47,14 @@ return [
     'ago' => 'pre :time',
     'from_now' => 'za :time',
     'after' => 'nakon :time',
-    'before' => ':time raniјe',
+    'before' => ':time ranije',
     'weekdays' => ['Nedelja', 'Ponedeljak', 'Utorak', 'Sreda', 'Četvrtak', 'Petak', 'Subota'],
     'weekdays_short' => ['Ned', 'Pon', 'Uto', 'Sre', 'Čet', 'Pet', 'Sub'],
     'weekdays_min' => ['Ned', 'Pon', 'Uto', 'Sre', 'Čet', 'Pet', 'Sub'],
     'months' => ['Januar', 'Februar', 'Mart', 'April', 'Maj', 'Jun', 'Jul', 'Avgust', 'Septembar', 'Oktobar', 'Novembar', 'Decembar'],
     'months_short' => ['Jan', 'Feb', 'Mar', 'Apr', 'Maj', 'Jun', 'Jul', 'Avg', 'Sep', 'Okt', 'Nov', 'Dec'],
+    'first_day_of_week' => 1,
+    'day_of_first_week_of_year' => 1,
     'list' => [', ', ' i '],
     'meridiem' => ['pre podne', 'po podne'],
 ];

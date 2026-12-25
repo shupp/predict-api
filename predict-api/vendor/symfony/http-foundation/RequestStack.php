@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 /**
- * Request stack that controls the lifecycle of requests.
+ * Gives access to the current, main and parent requests, and to the session.
  *
  * @author Benjamin Eberlei <kontakt@beberlei.de>
  */
@@ -27,14 +27,22 @@ class RequestStack
     private array $requests = [];
 
     /**
+     * @param Request[] $requests
+     */
+    public function __construct(array $requests = [])
+    {
+        foreach ($requests as $request) {
+            $this->push($request);
+        }
+    }
+
+    /**
      * Pushes a Request on the stack.
      *
      * This method should generally not be called directly as the stack
      * management should be taken care of by the application itself.
-     *
-     * @return void
      */
-    public function push(Request $request)
+    public function push(Request $request): void
     {
         $this->requests[] = $request;
     }
@@ -58,7 +66,7 @@ class RequestStack
 
     public function getCurrentRequest(): ?Request
     {
-        return end($this->requests) ?: null;
+        return $this->requests[\count($this->requests) - 1] ?? null;
     }
 
     /**
@@ -100,7 +108,8 @@ class RequestStack
      */
     public function getSession(): SessionInterface
     {
-        if ((null !== $request = end($this->requests) ?: null) && $request->hasSession()) {
+        $request = $this->requests[\count($this->requests) - 1] ?? null;
+        if (null !== $request && $request->hasSession()) {
             return $request->getSession();
         }
 

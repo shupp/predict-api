@@ -18,7 +18,9 @@ use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\Compiler\PriorityTaggedServiceTrait;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\HttpKernel\Controller\ArgumentResolver\TraceableSourceValueResolver;
 use Symfony\Component\HttpKernel\Controller\ArgumentResolver\TraceableValueResolver;
+use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\Stopwatch\Stopwatch;
 
 /**
@@ -30,10 +32,7 @@ class ControllerArgumentValueResolverPass implements CompilerPassInterface
 {
     use PriorityTaggedServiceTrait;
 
-    /**
-     * @return void
-     */
-    public function process(ContainerBuilder $container)
+    public function process(ContainerBuilder $container): void
     {
         if (!$container->hasDefinition('argument_resolver')) {
             return;
@@ -59,7 +58,8 @@ class ControllerArgumentValueResolverPass implements CompilerPassInterface
             }
             foreach ($namedResolvers as $name => $resolver) {
                 $namedResolvers[$name] = new Reference('.debug.value_resolver.'.$resolver);
-                $container->register('.debug.value_resolver.'.$resolver, TraceableValueResolver::class)
+                $container->register('.debug.value_resolver.'.$resolver, ValueResolverInterface::class)
+                    ->setFactory([TraceableSourceValueResolver::class, 'wrap'])
                     ->setArguments([$resolver, new Reference('debug.stopwatch')]);
             }
         }

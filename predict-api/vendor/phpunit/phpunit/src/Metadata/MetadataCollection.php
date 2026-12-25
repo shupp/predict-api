@@ -60,6 +60,9 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
     /**
      * @phpstan-assert-if-true 0 $this->count()
      * @phpstan-assert-if-true array{} $this->asArray()
+     *
+     * @phpstan-assert-if-false positive-int $this->count()
+     * @phpstan-assert-if-false non-empty-list<Metadata> $this->asArray()
      */
     public function isEmpty(): bool
     {
@@ -69,6 +72,9 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
     /**
      * @phpstan-assert-if-true positive-int $this->count()
      * @phpstan-assert-if-true non-empty-list<Metadata> $this->asArray()
+     *
+     * @phpstan-assert-if-false 0 $this->count()
+     * @phpstan-assert-if-false array{} $this->asArray()
      */
     public function isNotEmpty(): bool
     {
@@ -250,36 +256,6 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
         );
     }
 
-    public function isCoversFile(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isCoversFile(),
-            ),
-        );
-    }
-
-    public function isCoversDirectory(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isCoversDirectory(),
-            ),
-        );
-    }
-
-    public function isCoversDirectoryRecursively(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isCoversDirectoryRecursively(),
-            ),
-        );
-    }
-
     public function isExcludeGlobalVariableFromBackup(): self
     {
         return new self(
@@ -316,16 +292,6 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
             ...array_filter(
                 $this->metadata,
                 static fn (Metadata $metadata): bool => $metadata->isDataProvider(),
-            ),
-        );
-    }
-
-    public function isDataProviderClosure(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isDataProviderClosure(),
             ),
         );
     }
@@ -423,32 +389,12 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
         );
     }
 
-    public function isInvalidAttribute(): self
+    public function isRunClassInSeparateProcess(): self
     {
         return new self(
             ...array_filter(
                 $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isInvalidAttribute(),
-            ),
-        );
-    }
-
-    public function isRepeat(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isRepeat(),
-            ),
-        );
-    }
-
-    public function isRetry(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isRetry(),
+                static fn (Metadata $metadata): bool => $metadata->isRunClassInSeparateProcess(),
             ),
         );
     }
@@ -519,16 +465,6 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
             ...array_filter(
                 $this->metadata,
                 static fn (Metadata $metadata): bool => $metadata->isRequiresMethod(),
-            ),
-        );
-    }
-
-    public function isRequiresClass(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isRequiresClass(),
             ),
         );
     }
@@ -729,36 +665,6 @@ final readonly class MetadataCollection implements Countable, IteratorAggregate
             ...array_filter(
                 $this->metadata,
                 static fn (Metadata $metadata): bool => $metadata->isUsesMethod(),
-            ),
-        );
-    }
-
-    public function isUsesFile(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isUsesFile(),
-            ),
-        );
-    }
-
-    public function isUsesDirectory(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isUsesDirectory(),
-            ),
-        );
-    }
-
-    public function isUsesDirectoryRecursively(): self
-    {
-        return new self(
-            ...array_filter(
-                $this->metadata,
-                static fn (Metadata $metadata): bool => $metadata->isUsesDirectoryRecursively(),
             ),
         );
     }

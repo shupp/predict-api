@@ -11,39 +11,37 @@ namespace PHPUnit\Runner;
 
 use const PHP_OS_FAMILY;
 use function assert;
-use function class_exists;
+use function file_put_contents;
 use function implode;
-use function is_subclass_of;
 use function sprintf;
 use function sys_get_temp_dir;
-use DateTimeImmutable;
-use PHPUnit\Event\Emitter;
 use PHPUnit\Event\Facade as EventFacade;
 use PHPUnit\Framework\TestCase;
 use PHPUnit\TextUI\Configuration\CodeCoverageFilterRegistry;
 use PHPUnit\TextUI\Configuration\Configuration;
 use PHPUnit\TextUI\Output\Printer;
 use PHPUnit\Util\Filesystem;
-use ReflectionClass;
 use SebastianBergmann\CodeCoverage\Driver\Driver;
-use SebastianBergmann\CodeCoverage\Driver\Granularity;
 use SebastianBergmann\CodeCoverage\Driver\Selector;
 use SebastianBergmann\CodeCoverage\Exception as CodeCoverageException;
 use SebastianBergmann\CodeCoverage\Filter;
-use SebastianBergmann\CodeCoverage\Report\Facade as ReportFacade;
+use SebastianBergmann\CodeCoverage\Report\Clover as CloverReport;
+use SebastianBergmann\CodeCoverage\Report\Cobertura as CoberturaReport;
+use SebastianBergmann\CodeCoverage\Report\Crap4j as Crap4jReport;
 use SebastianBergmann\CodeCoverage\Report\Html\Colors;
 use SebastianBergmann\CodeCoverage\Report\Html\CustomCssFile;
-use SebastianBergmann\CodeCoverage\Report\Html\Views;
+use SebastianBergmann\CodeCoverage\Report\Html\Facade as HtmlReport;
+use SebastianBergmann\CodeCoverage\Report\OpenClover as OpenCloverReport;
+use SebastianBergmann\CodeCoverage\Report\PHP as PhpReport;
+use SebastianBergmann\CodeCoverage\Report\Text as TextReport;
 use SebastianBergmann\CodeCoverage\Report\Thresholds;
-use SebastianBergmann\CodeCoverage\Serialization\Serializer;
+use SebastianBergmann\CodeCoverage\Report\Xml\Facade as XmlReport;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\CacheWarmer;
 use SebastianBergmann\CodeCoverage\Test\Target\TargetCollection;
 use SebastianBergmann\CodeCoverage\Test\Target\ValidationFailure;
-use SebastianBergmann\CodeCoverage\Test\TestSize;
-use SebastianBergmann\CodeCoverage\Test\TestStatus;
-use SebastianBergmann\CodeCoverage\Version as CodeCoverageVersion;
+use SebastianBergmann\CodeCoverage\Test\TestSize\TestSize;
+use SebastianBergmann\CodeCoverage\Test\TestStatus\TestStatus;
 use SebastianBergmann\Comparator\Comparator;
-use SebastianBergmann\Environment\Runtime;
 use SebastianBergmann\Timer\NoActiveTimerException;
 use SebastianBergmann\Timer\Timer;
 
@@ -62,50 +60,29 @@ final class CodeCoverage
     /**
      * @phpstan-ignore property.internalClass
      */
-    private ?Driver $driver                     = null;
-    private bool $collecting                    = false;
-    private ?TestCase $test                     = null;
-    private ?Timer $timer                       = null;
-    private bool $requireCoverageContribution   = false;
-    private bool $lastTestContributedToCoverage = false;
-    private bool $collectsBranchCoverage        = false;
-    private bool $collectsPathCoverage          = false;
-    private readonly Emitter $emitter;
+    private ?Driver $driver  = null;
+    private bool $collecting = false;
+    private ?TestCase $test  = null;
+    private ?Timer $timer    = null;
 
     public static function instance(): self
     {
         if (self::$instance === null) {
-            self::$instance = new self(EventFacade::emitter());
+            self::$instance = new self;
         }
 
         return self::$instance;
     }
 
-    public function __construct(Emitter $emitter)
-    {
-        $this->emitter = $emitter;
-    }
-
     public function init(Configuration $configuration, CodeCoverageFilterRegistry $codeCoverageFilterRegistry, bool $extensionRequiresCodeCoverageCollection): CodeCoverageInitializationStatus
     {
-        $codeCoverageFilterRegistry->init($configuration, $extensionRequiresCodeCoverageCollection);
+        $codeCoverageFilterRegistry->init($configuration);
 
         if (!$configuration->hasCoverageReport() && !$extensionRequiresCodeCoverageCollection) {
             return CodeCoverageInitializationStatus::NOT_REQUESTED;
         }
 
-        $coverageDriver = null;
-
-        if ($configuration->hasCoverageDriver()) {
-            $coverageDriver = $configuration->coverageDriver();
-        }
-
-        $this->activate(
-            $codeCoverageFilterRegistry->get(),
-            $configuration->branchCoverage(),
-            $configuration->pathCoverage(),
-            $coverageDriver,
-        );
+        $this->activate($codeCoverageFilterRegistry->get(), $configuration->pathCoverage());
 
         if (!$this->isActive()) {
             return CodeCoverageInitializationStatus::FAILED;
@@ -149,12 +126,10 @@ final class CodeCoverage
             $this->codeCoverage()->excludeUncoveredFiles();
         }
 
-        $this->requireCoverageContribution = $configuration->requireCoverageContribution();
-
         $this->warnIfFilterIsNotConfigured($codeCoverageFilterRegistry, $configuration);
 
         if (isset($coverageCacheDirectory) && $configuration->includeUncoveredFiles()) {
-            $this->emitter->testRunnerStartedStaticAnalysisForCodeCoverage();
+            EventFacade::emitter()->testRunnerStartedStaticAnalysisForCodeCoverage();
 
             /** @phpstan-ignore new.internalClass,method.internalClass */
             $statistics = (new CacheWarmer)->warmCache(
@@ -164,7 +139,7 @@ final class CodeCoverage
                 $codeCoverageFilterRegistry->get(),
             );
 
-            $this->emitter->testRunnerFinishedStaticAnalysisForCodeCoverage(
+            EventFacade::emitter()->testRunnerFinishedStaticAnalysisForCodeCoverage(
                 $statistics['cacheHits'],
                 $statistics['cacheMisses'],
             );
@@ -183,8 +158,6 @@ final class CodeCoverage
 
     public function codeCoverage(): \SebastianBergmann\CodeCoverage\CodeCoverage
     {
-        assert($this->codeCoverage !== null);
-
         return $this->codeCoverage;
     }
 
@@ -193,16 +166,8 @@ final class CodeCoverage
      */
     public function driverNameAndVersion(): string
     {
-        assert($this->driver !== null);
-
         /** @phpstan-ignore method.internalClass */
-        $nameAndVersion = $this->driver->nameAndVersion();
-
-        if ($nameAndVersion === '') {
-            return 'unknown';
-        }
-
-        return $nameAndVersion;
+        return $this->driver->nameAndVersion();
     }
 
     public function start(TestCase $test): void
@@ -211,19 +176,17 @@ final class CodeCoverage
             return;
         }
 
-        $size = TestSize::Unknown;
+        $size = TestSize::unknown();
 
         if ($test->size()->isSmall()) {
-            $size = TestSize::Small;
+            $size = TestSize::small();
         } elseif ($test->size()->isMedium()) {
-            $size = TestSize::Medium;
+            $size = TestSize::medium();
         } elseif ($test->size()->isLarge()) {
-            $size = TestSize::Large;
+            $size = TestSize::large();
         }
 
         $this->test = $test;
-
-        assert($this->codeCoverage !== null);
 
         $this->codeCoverage->start(
             $test->valueObjectForEvents()->id(),
@@ -241,16 +204,16 @@ final class CodeCoverage
             return;
         }
 
-        assert($this->codeCoverage !== null);
-        assert($this->test !== null);
-
         $time             = $this->timer()->stop()->asSeconds();
+        $status           = TestStatus::unknown();
         $this->collecting = false;
 
-        if ($this->test->status()->isSuccess()) {
-            $status = TestStatus::Success;
-        } else {
-            $status = TestStatus::Failure;
+        if ($this->test !== null) {
+            if ($this->test->status()->isSuccess()) {
+                $status = TestStatus::success();
+            } else {
+                $status = TestStatus::failure();
+            }
         }
 
         if ($covers instanceof TargetCollection) {
@@ -259,7 +222,7 @@ final class CodeCoverage
             if ($result->isFailure()) {
                 assert($result instanceof ValidationFailure);
 
-                $this->emitter->testTriggeredPhpunitWarning(
+                EventFacade::emitter()->testTriggeredPhpunitWarning(
                     $this->test->valueObjectForEvents(),
                     $result->message(),
                 );
@@ -274,7 +237,7 @@ final class CodeCoverage
             if ($result->isFailure()) {
                 assert($result instanceof ValidationFailure);
 
-                $this->emitter->testTriggeredPhpunitWarning(
+                EventFacade::emitter()->testTriggeredPhpunitWarning(
                     $this->test->valueObjectForEvents(),
                     $result->message(),
                 );
@@ -283,49 +246,16 @@ final class CodeCoverage
             }
         }
 
-        $rawData = $this->codeCoverage->stop($append, $status, $covers, $uses, $time);
-
-        if ($this->requireCoverageContribution) {
-            $this->lastTestContributedToCoverage = false;
-
-            /** @phpstan-ignore method.internalClass */
-            foreach ($rawData->lineCoverage() as $lines) {
-                foreach ($lines as $lineStatus) {
-                    /** @phpstan-ignore classConstant.internalClass */
-                    if ($lineStatus >= Driver::LINE_EXECUTED) {
-                        $this->lastTestContributedToCoverage = true;
-
-                        break 2;
-                    }
-                }
-            }
-        }
+        $this->codeCoverage->stop($append, $status, $covers, $uses, $time);
 
         $this->test = null;
     }
 
-    public function lastTestContributedToCoverage(): bool
-    {
-        return $this->lastTestContributedToCoverage;
-    }
-
     public function deactivate(): void
     {
-        $this->driver                 = null;
-        $this->codeCoverage           = null;
-        $this->test                   = null;
-        $this->collectsBranchCoverage = false;
-        $this->collectsPathCoverage   = false;
-    }
-
-    public function collectsBranchCoverage(): bool
-    {
-        return $this->collectsBranchCoverage;
-    }
-
-    public function collectsPathCoverage(): bool
-    {
-        return $this->collectsPathCoverage;
+        $this->driver       = null;
+        $this->codeCoverage = null;
+        $this->test         = null;
     }
 
     public function generateReports(Printer $printer, Configuration $configuration): void
@@ -337,36 +267,28 @@ final class CodeCoverage
         if ($configuration->hasCoveragePhp()) {
             $this->codeCoverageGenerationStart($printer, 'PHP');
 
-            $serializer = new Serializer;
-
-            $serializer->serialize($configuration->coveragePhp(), $this->codeCoverage(), $configuration->includeGitInformation());
-
-            $this->codeCoverageGenerationSucceeded($printer);
-
-            unset($serializer);
-        }
-
-        $facade = ReportFacade::fromObject($this->codeCoverage());
-
-        if ($configuration->hasCoverageClover()) {
-            $this->codeCoverageGenerationStart($printer, 'Clover XML');
-
             try {
-                $facade->renderClover($configuration->coverageClover(), 'Clover Coverage');
+                $writer = new PhpReport;
+                $writer->process($this->codeCoverage(), $configuration->coveragePhp());
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
         }
 
-        if ($configuration->hasCoverageJsonl()) {
-            $this->codeCoverageGenerationStart($printer, 'JSONL');
+        if ($configuration->hasCoverageClover()) {
+            $this->codeCoverageGenerationStart($printer, 'Clover XML');
 
             try {
-                $facade->renderJsonl($configuration->coverageJsonl());
+                $writer = new CloverReport;
+                $writer->process($this->codeCoverage(), $configuration->coverageClover(), 'Clover Coverage');
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
@@ -376,9 +298,12 @@ final class CodeCoverage
             $this->codeCoverageGenerationStart($printer, 'OpenClover XML');
 
             try {
-                $facade->renderOpenClover($configuration->coverageOpenClover(), 'OpenClover Coverage');
+                $writer = new OpenCloverReport;
+                $writer->process($this->codeCoverage(), $configuration->coverageOpenClover(), 'OpenClover Coverage');
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
@@ -388,9 +313,12 @@ final class CodeCoverage
             $this->codeCoverageGenerationStart($printer, 'Cobertura XML');
 
             try {
-                $facade->renderCobertura($configuration->coverageCobertura());
+                $writer = new CoberturaReport;
+                $writer->process($this->codeCoverage(), $configuration->coverageCobertura());
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
@@ -400,9 +328,12 @@ final class CodeCoverage
             $this->codeCoverageGenerationStart($printer, 'Crap4J XML');
 
             try {
-                $facade->renderCrap4j($configuration->coverageCrap4j(), $configuration->coverageCrap4jThreshold());
+                $writer = new Crap4jReport($configuration->coverageCrap4jThreshold());
+                $writer->process($this->codeCoverage(), $configuration->coverageCrap4j());
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
@@ -418,75 +349,50 @@ final class CodeCoverage
                     $customCssFile = CustomCssFile::from($configuration->coverageHtmlCustomCssFile());
                 }
 
-                if ($configuration->coverageHtmlClassView() && $configuration->coverageHtmlFileView()) {
-                    $views = Views::FileViewAndClassView;
-                } elseif ($configuration->coverageHtmlClassView()) {
-                    $views = Views::OnlyClassView;
-                } else {
-                    $views = Views::OnlyFileView;
-                }
-
-                $facade->renderHtml(
-                    $configuration->coverageHtml(),
+                $writer = new HtmlReport(
                     sprintf(
                         ' and <a href="https://phpunit.de/">PHPUnit %s</a>',
                         Version::id(),
                     ),
                     Colors::from(
                         $configuration->coverageHtmlColorSuccessLow(),
-                        $configuration->coverageHtmlColorSuccessLowDark(),
                         $configuration->coverageHtmlColorSuccessMedium(),
-                        $configuration->coverageHtmlColorSuccessMediumDark(),
                         $configuration->coverageHtmlColorSuccessHigh(),
-                        $configuration->coverageHtmlColorSuccessHighDark(),
-                        $configuration->coverageHtmlColorSuccessBar(),
-                        $configuration->coverageHtmlColorSuccessBarDark(),
                         $configuration->coverageHtmlColorWarning(),
-                        $configuration->coverageHtmlColorWarningDark(),
-                        $configuration->coverageHtmlColorWarningBar(),
-                        $configuration->coverageHtmlColorWarningBarDark(),
                         $configuration->coverageHtmlColorDanger(),
-                        $configuration->coverageHtmlColorDangerDark(),
-                        $configuration->coverageHtmlColorDangerBar(),
-                        $configuration->coverageHtmlColorDangerBarDark(),
-                        $configuration->coverageHtmlColorBreadcrumbs(),
-                        $configuration->coverageHtmlColorBreadcrumbsDark(),
                     ),
                     Thresholds::from(
                         $configuration->coverageHtmlLowUpperBound(),
                         $configuration->coverageHtmlHighLowerBound(),
                     ),
                     $customCssFile,
-                    $views,
                 );
 
+                $writer->process($this->codeCoverage(), $configuration->coverageHtml());
+
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
         }
 
         if ($configuration->hasCoverageText()) {
+            $processor = new TextReport(
+                Thresholds::default(),
+                $configuration->coverageTextShowUncoveredFiles(),
+                $configuration->coverageTextShowOnlySummary(),
+            );
+
+            $textReport = $processor->process($this->codeCoverage(), $configuration->colors());
+
             if ($configuration->coverageText() === 'php://stdout') {
                 if (!$configuration->noOutput() && !$configuration->debug()) {
-                    $printer->print(
-                        $facade->renderText(
-                            null,
-                            Thresholds::default(),
-                            $configuration->coverageTextShowUncoveredFiles(),
-                            $configuration->coverageTextShowOnlySummary(),
-                            $configuration->colors(),
-                        ),
-                    );
+                    $printer->print($textReport);
                 }
             } else {
-                $facade->renderText(
-                    $configuration->coverageText(),
-                    Thresholds::default(),
-                    $configuration->coverageTextShowUncoveredFiles(),
-                    $configuration->coverageTextShowOnlySummary(),
-                    $configuration->colors(),
-                );
+                file_put_contents($configuration->coverageText(), $textReport);
             }
         }
 
@@ -494,41 +400,15 @@ final class CodeCoverage
             $this->codeCoverageGenerationStart($printer, 'PHPUnit XML');
 
             try {
-                /** @phpstan-ignore method.internal */
-                $driverInformation = $this->codeCoverage()->driverInformation();
-
-                $facade->renderXml(
-                    $configuration->coverageXml(),
-                    $configuration->coverageXmlIncludeSource(),
-                    new Runtime,
-                    new DateTimeImmutable,
-                    Version::id(),
-                    CodeCoverageVersion::id(),
-                    $driverInformation['name'],
-                    $driverInformation['version'],
-                );
+                $writer = new XmlReport(Version::id(), $configuration->coverageXmlIncludeSource());
+                $writer->process($this->codeCoverage(), $configuration->coverageXml());
 
                 $this->codeCoverageGenerationSucceeded($printer);
+
+                unset($writer);
             } catch (CodeCoverageException $e) {
                 $this->codeCoverageGenerationFailed($printer, $e);
             }
-        }
-    }
-
-    public function warnAboutFilesThatCouldNotBeParsed(): void
-    {
-        if (!$this->isActive()) {
-            return;
-        }
-
-        foreach ($this->codeCoverage->parseErrors() as $file => $message) {
-            $this->emitter->testRunnerTriggeredPhpunitWarning(
-                sprintf(
-                    'Cannot parse %s (%s), code coverage for this file is based on raw data reported by the code coverage driver',
-                    $file,
-                    $message,
-                ),
-            );
         }
     }
 
@@ -539,7 +419,7 @@ final class CodeCoverage
         }
 
         if (!$codeCoverageFilterRegistry->configured()) {
-            $this->emitter->testRunnerTriggeredPhpunitWarning(
+            EventFacade::emitter()->testRunnerTriggeredPhpunitWarning(
                 'No filter is configured, code coverage will not be processed',
             );
 
@@ -558,7 +438,7 @@ final class CodeCoverage
             $paths[] = $file->path();
         }
 
-        $this->emitter->testRunnerTriggeredPhpunitWarning(
+        EventFacade::emitter()->testRunnerTriggeredPhpunitWarning(
             sprintf(
                 'Configured source filter (include-path: %s) does not match any files, code coverage will not be processed',
                 implode(', ', $paths),
@@ -568,96 +448,24 @@ final class CodeCoverage
         $this->deactivate();
     }
 
-    private function activate(Filter $filter, bool $branchCoverage, bool $pathCoverage, ?string $driverClass = null): void
+    private function activate(Filter $filter, bool $pathCoverage): void
     {
         try {
-            $granularity = Granularity::Line;
-
-            if ($branchCoverage) {
-                $granularity = Granularity::LineAndBranch;
-            }
-
             if ($pathCoverage) {
-                $branchCoverage = true;
-                $granularity    = Granularity::LineBranchAndPath;
-            }
-
-            if ($driverClass !== null) {
-                $this->driver = $this->instantiateDriver($driverClass, $filter, $granularity);
+                $this->driver = (new Selector)->forLineAndPathCoverage($filter);
             } else {
-                $this->driver = (new Selector)->select($filter, $granularity);
+                $this->driver = (new Selector)->forLineCoverage($filter);
             }
 
             $this->codeCoverage = new \SebastianBergmann\CodeCoverage\CodeCoverage(
                 $this->driver,
                 $filter,
             );
-
-            $this->collectsBranchCoverage = $branchCoverage;
-            $this->collectsPathCoverage   = $pathCoverage;
         } catch (CodeCoverageException $e) {
-            $message = $e->getMessage();
-
-            if ($message === '') {
-                $message = 'Code coverage cannot be initialized';
-            }
-
-            $this->emitter->testRunnerTriggeredPhpunitWarning($message);
-        }
-    }
-
-    /**
-     * @phpstan-ignore return.internalClass
-     */
-    private function instantiateDriver(string $driverClass, Filter $filter, Granularity $granularity): Driver
-    {
-        if (!class_exists($driverClass)) {
-            throw new CodeCoverageDriverException(
-                sprintf(
-                    'Configured code coverage driver class "%s" does not exist',
-                    $driverClass,
-                ),
+            EventFacade::emitter()->testRunnerTriggeredPhpunitWarning(
+                $e->getMessage(),
             );
         }
-
-        /** @phpstan-ignore classConstant.internalClass */
-        if (!is_subclass_of($driverClass, Driver::class)) {
-            throw new CodeCoverageDriverException(
-                sprintf(
-                    'Configured code coverage driver class "%s" does not extend %s',
-                    $driverClass,
-                    /** @phpstan-ignore classConstant.internalClass */
-                    Driver::class,
-                ),
-            );
-        }
-
-        $reflection = new ReflectionClass($driverClass);
-
-        if (!$reflection->isInstantiable()) {
-            throw new CodeCoverageDriverException(
-                sprintf(
-                    'Configured code coverage driver class "%s" is not instantiable',
-                    $driverClass,
-                ),
-            );
-        }
-
-        $constructor = $reflection->getConstructor();
-
-        if ($constructor !== null && $constructor->getNumberOfRequiredParameters() > 0) {
-            $driver = $reflection->newInstance($filter);
-        } else {
-            $driver = $reflection->newInstance();
-        }
-
-        /** @phpstan-ignore instanceof.internalClass */
-        assert($driver instanceof Driver);
-
-        /** @phpstan-ignore method.internalClass */
-        $driver->setGranularity($granularity);
-
-        return $driver;
     }
 
     /**

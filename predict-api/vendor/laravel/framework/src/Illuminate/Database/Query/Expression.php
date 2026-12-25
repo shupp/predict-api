@@ -1,0 +1,32 @@
+<?php
+
+namespace Illuminate\Database\Query;
+
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
+use Illuminate\Database\Grammar;
+
+/**
+ * @template TValue of literal-string|int|float
+ */
+class Expression implements ExpressionContract
+{
+    /**
+     * Create a new raw query expression.
+     *
+     * @param  TValue  $value
+     */
+    public function __construct(
+        protected $value,
+    ) {
+    }
+
+    /**
+     * Get the value of the expression.
+     *
+     * @return TValue
+     */
+    public function getValue(Grammar $grammar)
+    {
+        return $this->value;
+    }
+}

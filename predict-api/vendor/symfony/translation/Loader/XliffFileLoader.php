@@ -19,6 +19,7 @@ use Symfony\Component\Translation\Exception\InvalidResourceException;
 use Symfony\Component\Translation\Exception\NotFoundResourceException;
 use Symfony\Component\Translation\Exception\RuntimeException;
 use Symfony\Component\Translation\MessageCatalogue;
+use Symfony\Component\Translation\MessageCatalogueInterface;
 use Symfony\Component\Translation\Util\XliffUtils;
 
 /**
@@ -28,6 +29,19 @@ use Symfony\Component\Translation\Util\XliffUtils;
  */
 class XliffFileLoader implements LoaderInterface
 {
+    /**
+     * @var string[]
+     */
+    private array $skipValidationDirs = [];
+
+    /**
+     * @param string[] $skipValidationDirs Directories holding XLIFF files that are known to be valid, which are loaded without validating them against the XLIFF schema
+     */
+    public function __construct(array $skipValidationDirs = [])
+    {
+        $this->skipValidationDirs = $skipValidationDirs;
+    }
+
     public function load(mixed $resource, string $locale, string $domain = 'messages'): MessageCatalogue
     {
         if (!class_exists(XmlUtils::class)) {
@@ -48,6 +62,8 @@ class XliffFileLoader implements LoaderInterface
             }
         }
 
+        $fileResource = is_file($resource) && class_exists(FileResource::class) ? new FileResource($resource) : null;
+
         try {
             if ($this->isXmlString($resource)) {
                 $dom = XmlUtils::parse($resource);
@@ -58,18 +74,31 @@ class XliffFileLoader implements LoaderInterface
             throw new InvalidResourceException(\sprintf('Unable to load "%s": ', $resource).$e->getMessage(), $e->getCode(), $e);
         }
 
-        if ($errors = XliffUtils::validateSchema($dom)) {
-            throw new InvalidResourceException(\sprintf('Invalid resource provided: "%s"; Errors: ', $resource).XliffUtils::getErrorsAsString($errors));
-        }
+        $this->validate($dom, $resource);
 
         $catalogue = new MessageCatalogue($locale);
         $this->extract($dom, $catalogue, $domain);
 
-        if (is_file($resource) && class_exists(FileResource::class)) {
-            $catalogue->addResource(new FileResource($resource));
+        if (null !== $fileResource) {
+            $catalogue->addResource($fileResource);
         }
 
         return $catalogue;
+    }
+
+    private function validate(\DOMDocument $dom, string $resource): void
+    {
+        if (!$this->isXmlString($resource)) {
+            foreach ($this->skipValidationDirs as $dir) {
+                if (str_starts_with($resource, $dir.'/') || str_starts_with($resource, $dir.\DIRECTORY_SEPARATOR)) {
+                    return;
+                }
+            }
+        }
+
+        if ($errors = XliffUtils::validateSchema($dom)) {
+            throw new InvalidResourceException(\sprintf('Invalid resource provided: "%s"; Errors: ', $resource).XliffUtils::getErrorsAsString($errors));
+        }
     }
 
     private function extract(\DOMDocument $dom, MessageCatalogue $catalogue, string $domain): void
@@ -80,7 +109,7 @@ class XliffFileLoader implements LoaderInterface
             $this->extractXliff1($dom, $catalogue, $domain);
         }
 
-        if ('2.0' === $xliffVersion) {
+        if (\in_array($xliffVersion, ['2.0', '2.1', '2.2'], true)) {
             $this->extractXliff2($dom, $catalogue, $domain);
         }
     }
@@ -96,8 +125,9 @@ class XliffFileLoader implements LoaderInterface
         $namespace = 'urn:oasis:names:tc:xliff:document:1.2';
         $xml->registerXPathNamespace('xliff', $namespace);
 
+        $messages = [];
         foreach ($xml->xpath('//xliff:file') as $file) {
-            $fileAttributes = $file->attributes();
+            $original = (string) $file->attributes()['original'];
 
             $file->registerXPathNamespace('xliff', $namespace);
 
@@ -105,41 +135,43 @@ class XliffFileLoader implements LoaderInterface
                 $catalogue->setCatalogueMetadata($prop->attributes()['prop-type'], (string) $prop, $domain);
             }
 
-            foreach ($file->xpath('.//xliff:trans-unit') as $translation) {
-                $attributes = $translation->attributes();
+            foreach ($file->xpath('.//xliff:trans-unit') as $unit) {
+                $attributes = $unit->attributes();
+                $translation = $unit->children($namespace);
 
                 if (!(isset($attributes['resname']) || isset($translation->source))) {
                     continue;
                 }
 
-                $source = (string) (isset($attributes['resname']) && $attributes['resname'] ? $attributes['resname'] : $translation->source);
+                $sourceText = (string) $translation->source;
+                $source = isset($attributes['resname']) && $attributes['resname'] ? (string) $attributes['resname'] : $sourceText;
+                $targetNode = $translation->target ?? null;
+                $targetAttributes = $targetNode?->attributes();
 
-                if (isset($translation->target)
-                    && 'needs-translation' === (string) $translation->target->attributes()['state']
-                    && \in_array((string) $translation->target, [$source, (string) $translation->source], true)
+                if (null !== $targetNode
+                    && 'needs-translation' === (string) $targetAttributes['state']
+                    && \in_array((string) $targetNode, [$source, $sourceText], true)
                 ) {
                     continue;
                 }
 
                 // If the xlf file has another encoding specified, try to convert it because
                 // simple_xml will always return utf-8 encoded values
-                $target = $this->utf8ToCharset((string) ($translation->target ?? $translation->source), $encoding);
-
-                $catalogue->set($source, $target, $domain);
+                $messages[$source] = $this->utf8ToCharset(null !== $targetNode ? (string) $targetNode : $sourceText, $encoding);
 
                 $metadata = [
-                    'source' => (string) $translation->source,
+                    'source' => $sourceText,
                     'file' => [
-                        'original' => (string) $fileAttributes['original'],
+                        'original' => $original,
                     ],
                 ];
                 if ($notes = $this->parseNotesMetadata($translation->note, $encoding)) {
                     $metadata['notes'] = $notes;
                 }
 
-                if (isset($translation->target) && $translation->target->attributes()) {
+                if ($targetAttributes) {
                     $metadata['target-attributes'] = [];
-                    foreach ($translation->target->attributes() as $key => $value) {
+                    foreach ($targetAttributes as $key => $value) {
                         $metadata['target-attributes'][$key] = (string) $value;
                     }
                 }
@@ -151,6 +183,8 @@ class XliffFileLoader implements LoaderInterface
                 $catalogue->setMetadata($source, $metadata, $domain);
             }
         }
+
+        $catalogue->add($messages, $domain);
     }
 
     private function extractXliff2(\DOMDocument $dom, MessageCatalogue $catalogue, string $domain): void
@@ -164,30 +198,50 @@ class XliffFileLoader implements LoaderInterface
             $catalogue->setCatalogueMetadata($meta->attributes()['type'] ?? '', (string) $meta, $domain);
         }
 
-        $xml->registerXPathNamespace('xliff', 'urn:oasis:names:tc:xliff:document:2.0');
+        $namespace = $dom->documentElement->namespaceURI;
+        $messages = [];
+        foreach ($dom->getElementsByTagNameNS($namespace, 'unit') as $element) {
+            $unit = simplexml_import_dom($element);
+            $children = $unit->children($namespace);
 
-        foreach ($xml->xpath('//xliff:unit') as $unit) {
-            foreach ($unit->segment as $segment) {
-                $attributes = $unit->attributes();
-                $source = $attributes['name'] ?? $segment->source;
+            if (null !== $pgsSwitch = $unit->attributes('urn:oasis:names:tc:xliff:pgs:1.0')['switch'] ?? null) {
+                // the unit goes to the ICU domain, which removes its id from $domain: keep the order of both writes
+                $catalogue->add($messages, $domain);
+                $messages = [];
+                $this->extractXliff2PgsUnit($unit, $children, $catalogue, $domain, (string) $pgsSwitch, $encoding);
+                continue;
+            }
+
+            $attributes = $unit->attributes();
+            foreach ($children->segment as $segment) {
+                $sourceText = (string) $segment->source;
+                $source = isset($attributes['name']) ? (string) $attributes['name'] : $sourceText;
+                $targetNode = $segment->target ?? null;
 
                 // If the xlf file has another encoding specified, try to convert it because
                 // simple_xml will always return utf-8 encoded values
-                $target = $this->utf8ToCharset((string) ($segment->target ?? $segment->source), $encoding);
+                $messages[$source] = $this->utf8ToCharset(null !== $targetNode ? (string) $targetNode : $sourceText, $encoding);
 
-                $catalogue->set((string) $source, $target, $domain);
+                $metadata = [
+                    'source' => $sourceText,
+                ];
+                if ($segmentAttributes = $segment->attributes()) {
+                    $metadata['segment-attributes'] = [];
+                    foreach ($segmentAttributes as $key => $value) {
+                        $metadata['segment-attributes'][$key] = (string) $value;
+                    }
+                }
 
-                $metadata = [];
-                if (isset($segment->target) && $segment->target->attributes()) {
+                if (null !== $targetNode && $targetAttributes = $targetNode->attributes()) {
                     $metadata['target-attributes'] = [];
-                    foreach ($segment->target->attributes() as $key => $value) {
+                    foreach ($targetAttributes as $key => $value) {
                         $metadata['target-attributes'][$key] = (string) $value;
                     }
                 }
 
-                if (isset($unit->notes)) {
+                if (isset($children->notes)) {
                     $metadata['notes'] = [];
-                    foreach ($unit->notes->note as $noteNode) {
+                    foreach ($children->notes->note as $noteNode) {
                         $note = [];
                         foreach ($noteNode->attributes() as $key => $value) {
                             $note[$key] = (string) $value;
@@ -197,9 +251,171 @@ class XliffFileLoader implements LoaderInterface
                     }
                 }
 
-                $catalogue->setMetadata((string) $source, $metadata, $domain);
+                $catalogue->setMetadata($source, $metadata, $domain);
             }
         }
+
+        $catalogue->add($messages, $domain);
+    }
+
+    private function extractXliff2PgsUnit(\SimpleXMLElement $unit, \SimpleXMLElement $children, MessageCatalogue $catalogue, string $domain, string $pgsSwitch, ?string $encoding): void
+    {
+        $switches = $this->parsePgsSwitch($pgsSwitch);
+        $attributes = $unit->attributes();
+        $source = (string) ($attributes['name'] ?? $attributes['id']);
+
+        $cases = [];
+        foreach ($children->segment as $segment) {
+            if (null === $pgsCase = $segment->attributes('urn:oasis:names:tc:xliff:pgs:1.0')['case'] ?? null) {
+                continue;
+            }
+
+            $cases[(string) $pgsCase] = $this->extractPgsSegmentText($segment->target ?? $segment->source, $switches);
+        }
+
+        $intlDomain = $domain.MessageCatalogueInterface::INTL_DOMAIN_SUFFIX;
+        $catalogue->set($source, $this->utf8ToCharset($this->buildIcuMessage($switches, $cases), $encoding), $intlDomain);
+
+        $metadata = ['pgs-switch' => $pgsSwitch];
+        if (isset($children->notes)) {
+            $metadata['notes'] = [];
+            foreach ($children->notes->note as $noteNode) {
+                $note = [];
+                foreach ($noteNode->attributes() as $key => $value) {
+                    $note[$key] = (string) $value;
+                }
+                $note['content'] = (string) $noteNode;
+                $metadata['notes'][] = $note;
+            }
+        }
+
+        $catalogue->setMetadata($source, $metadata, $intlDomain);
+    }
+
+    private function parsePgsSwitch(string $pgsSwitch): array
+    {
+        $trimmed = trim($pgsSwitch);
+        if ('' === $trimmed) {
+            throw new InvalidResourceException('The pgs:switch attribute must not be empty.');
+        }
+
+        $switches = [];
+        foreach (preg_split('/\s+/', $trimmed) as $item) {
+            $parts = explode(':', $item, 2);
+            if (2 !== \count($parts) || '' === $parts[0] || '' === $parts[1]) {
+                throw new InvalidResourceException(\sprintf('The pgs:switch token "%s" must use the "type:variable" form.', $item));
+            }
+            $switches[] = ['type' => $parts[0], 'variable' => $parts[1]];
+        }
+
+        return $switches;
+    }
+
+    private function extractPgsSegmentText(\SimpleXMLElement $element, array $switches): string
+    {
+        $pluralVariables = [];
+        foreach ($switches as $switch) {
+            if ('plural' === $switch['type'] || 'ordinal' === $switch['type']) {
+                $pluralVariables[$switch['variable']] = true;
+            }
+        }
+
+        return $this->collectPgsText(dom_import_simplexml($element), $pluralVariables);
+    }
+
+    private function collectPgsText(\DOMNode $node, array $pluralVariables): string
+    {
+        $text = '';
+        foreach ($node->childNodes as $child) {
+            if (\XML_TEXT_NODE === $child->nodeType || \XML_CDATA_SECTION_NODE === $child->nodeType) {
+                $text .= $child->textContent;
+                continue;
+            }
+
+            if (\XML_ELEMENT_NODE !== $child->nodeType) {
+                continue;
+            }
+
+            if ('ph' === $child->localName) {
+                $disp = $child->getAttribute('disp');
+                if ('' !== $disp && isset($pluralVariables[$disp])) {
+                    $text .= '#';
+                } elseif ('' !== $disp) {
+                    $text .= '{'.$disp.'}';
+                }
+                continue;
+            }
+
+            if (\in_array($child->localName, ['pc', 'mrk'], true)) {
+                $text .= $this->collectPgsText($child, $pluralVariables);
+                continue;
+            }
+
+            if ('cp' === $child->localName) {
+                $hex = $child->getAttribute('hex');
+                if ('' !== $hex && ctype_xdigit($hex)) {
+                    $codepoint = hexdec($hex);
+                    if ($codepoint <= 0x10FFFF && ($codepoint < 0xD800 || $codepoint > 0xDFFF)) {
+                        $text .= mb_chr($codepoint, 'UTF-8');
+                    }
+                }
+                continue;
+            }
+
+            if (\in_array($child->localName, ['sc', 'ec', 'sm', 'em'], true)) {
+                continue;
+            }
+
+            $text .= $this->collectPgsText($child, $pluralVariables);
+        }
+
+        return $text;
+    }
+
+    private function buildIcuMessage(array $switches, array $cases): string
+    {
+        if (1 === \count($switches)) {
+            $switch = $switches[0];
+            $icuType = $this->getIcuType($switch['type']);
+
+            $icuCases = [];
+            foreach ($cases as $caseValue => $text) {
+                $icuCases[] = $this->formatIcuCase($caseValue, $switch['type']).' {'.$text.'}';
+            }
+
+            return '{'.$switch['variable'].', '.$icuType.', '.implode(' ', $icuCases).'}';
+        }
+
+        $outerSwitch = $switches[0];
+        $innerSwitches = \array_slice($switches, 1);
+        $icuType = $this->getIcuType($outerSwitch['type']);
+
+        $grouped = [];
+        foreach ($cases as $caseKey => $text) {
+            $caseParts = explode(' ', $caseKey, 2);
+            $grouped[$caseParts[0]][$caseParts[1] ?? 'other'] = $text;
+        }
+
+        $icuCases = [];
+        foreach ($grouped as $caseValue => $innerCases) {
+            $icuCases[] = $this->formatIcuCase($caseValue, $outerSwitch['type']).' {'.$this->buildIcuMessage($innerSwitches, $innerCases).'}';
+        }
+
+        return '{'.$outerSwitch['variable'].', '.$icuType.', '.implode(' ', $icuCases).'}';
+    }
+
+    private function getIcuType(string $pgsType): string
+    {
+        return match ($pgsType) {
+            'plural' => 'plural',
+            'ordinal' => 'selectordinal',
+            default => 'select',
+        };
+    }
+
+    private function formatIcuCase(int|string $caseValue, string $switchType): string
+    {
+        return (\in_array($switchType, ['plural', 'ordinal'], true) && is_numeric($caseValue) ? '=' : '').$caseValue;
     }
 
     /**
@@ -207,7 +423,7 @@ class XliffFileLoader implements LoaderInterface
      */
     private function utf8ToCharset(string $content, ?string $encoding = null): string
     {
-        if ('UTF-8' !== $encoding && !empty($encoding)) {
+        if ('UTF-8' !== $encoding && $encoding) {
             return mb_convert_encoding($content, $encoding, 'UTF-8');
         }
 

@@ -21,16 +21,10 @@ use Symfony\Component\String\UnicodeString;
  */
 abstract class Helper implements HelperInterface
 {
-    protected $helperSet;
+    protected ?HelperSet $helperSet = null;
 
-    /**
-     * @return void
-     */
-    public function setHelperSet(?HelperSet $helperSet = null)
+    public function setHelperSet(?HelperSet $helperSet): void
     {
-        if (1 > \func_num_args()) {
-            trigger_deprecation('symfony/console', '6.2', 'Calling "%s()" without any arguments is deprecated, pass null explicitly instead.', __METHOD__);
-        }
         $this->helperSet = $helperSet;
     }
 
@@ -47,10 +41,18 @@ abstract class Helper implements HelperInterface
     {
         $string ??= '';
 
-        if (preg_match('//u', $string)) {
-            $string = preg_replace('/[\p{Cc}\x7F]++/u', '', $string, -1, $count);
+        if ('' === $string) {
+            return 0;
+        }
 
-            return (new UnicodeString($string))->width(false) + $count;
+        // Fast path for ASCII-only strings (no multi-byte, no control chars except common ones)
+        if (!preg_match('/[^\x20-\x7E]/', $string)) {
+            return \strlen($string);
+        }
+
+        // Single PCRE call: returns null if string is not valid UTF-8
+        if (null !== $clean = preg_replace('/[\p{Cc}\x7F]++/u', '', $string, -1, $count)) {
+            return (new UnicodeString($clean))->width(false) + $count;
         }
 
         if (false === $encoding = mb_detect_encoding($string, null, true)) {
@@ -68,7 +70,12 @@ abstract class Helper implements HelperInterface
     {
         $string ??= '';
 
-        if (preg_match('//u', $string)) {
+        // every ASCII byte is a grapheme, except "\r\n" which is a single one; false means invalid UTF-8
+        if (0 === $match = preg_match('/[^\x00-\x0C\x0E-\x7F]/u', $string)) {
+            return \strlen($string);
+        }
+
+        if ($match) {
             return (new UnicodeString($string))->length();
         }
 
@@ -86,7 +93,11 @@ abstract class Helper implements HelperInterface
     {
         $string ??= '';
 
-        if (preg_match('//u', $string)) {
+        if (0 === $match = preg_match('/[^\x00-\x0C\x0E-\x7F]/u', $string)) {
+            return substr($string, $from, $length);
+        }
+
+        if ($match) {
             return (new UnicodeString($string))->slice($from, $length);
         }
 
@@ -125,53 +136,49 @@ abstract class Helper implements HelperInterface
         return self::substr($string, 0, $min);
     }
 
-    /**
-     * @return string
-     */
-    public static function formatTime(int|float $secs, int $precision = 1)
+    public static function formatTime(int|float $secs, int $precision = 1): string
     {
+        $ms = (int) ($secs * 1000);
         $secs = (int) floor($secs);
 
-        if (0 === $secs) {
-            return '< 1 sec';
+        if (0 === $ms) {
+            return '< 1 ms';
         }
 
         static $timeFormats = [
-            [1, '1 sec', 'secs'],
-            [60, '1 min', 'mins'],
-            [3600, '1 hr', 'hrs'],
-            [86400, '1 day', 'days'],
+            [1, 'ms'],
+            [1000, 's'],
+            [60000, 'min'],
+            [3600000, 'h'],
+            [86_400_000, 'd'],
         ];
 
         $times = [];
         foreach ($timeFormats as $index => $format) {
-            $seconds = isset($timeFormats[$index + 1]) ? $secs % $timeFormats[$index + 1][0] : $secs;
+            $milliSeconds = isset($timeFormats[$index + 1]) ? $ms % $timeFormats[$index + 1][0] : $ms;
 
             if (isset($times[$index - $precision])) {
                 unset($times[$index - $precision]);
             }
 
-            if (0 === $seconds) {
+            if (0 === $milliSeconds) {
                 continue;
             }
 
-            $unitCount = ($seconds / $format[0]);
-            $times[$index] = 1 === $unitCount ? $format[1] : $unitCount.' '.$format[2];
+            $unitCount = ($milliSeconds / $format[0]);
+            $times[$index] = $unitCount.' '.$format[1];
 
-            if ($secs === $seconds) {
+            if ($ms === $milliSeconds) {
                 break;
             }
 
-            $secs -= $seconds;
+            $ms -= $milliSeconds;
         }
 
         return implode(', ', array_reverse($times));
     }
 
-    /**
-     * @return string
-     */
-    public static function formatMemory(int $memory)
+    public static function formatMemory(int $memory): string
     {
         if ($memory >= 1024 * 1024 * 1024) {
             return \sprintf('%.1f GiB', $memory / 1024 / 1024 / 1024);
@@ -188,20 +195,26 @@ abstract class Helper implements HelperInterface
         return \sprintf('%d B', $memory);
     }
 
-    /**
-     * @return string
-     */
-    public static function removeDecoration(OutputFormatterInterface $formatter, ?string $string)
+    public static function removeDecoration(OutputFormatterInterface $formatter, ?string $string): string
     {
+        $string ??= '';
+
+        if (!str_contains($string, '<') && !str_contains($string, "\033") && !str_contains($string, '\\>') && !str_contains($string, "\0")) {
+            return $string;
+        }
+
         $isDecorated = $formatter->isDecorated();
         $formatter->setDecorated(false);
-        // remove <...> formatting
-        $string = $formatter->format($string ?? '');
-        // remove already formatted characters
-        $string = preg_replace("/\033\[[^m]*m/", '', $string ?? '');
-        // remove terminal hyperlinks
-        $string = preg_replace('/\\033]8;[^;]*;[^\\033]*\\033\\\\/', '', $string ?? '');
-        $formatter->setDecorated($isDecorated);
+        try {
+            // remove <...> formatting
+            $string = $formatter->format($string);
+            // remove already formatted characters
+            $string = preg_replace("/\033\[[^m]*m/", '', $string ?? '');
+            // remove terminal hyperlinks
+            $string = preg_replace('/\\033]8;[^;]*;[^\\033]*\\033\\\\/', '', $string ?? '');
+        } finally {
+            $formatter->setDecorated($isDecorated);
+        }
 
         return $string;
     }

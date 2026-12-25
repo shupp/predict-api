@@ -1,6 +1,74 @@
 CHANGELOG
 =========
 
+8.2
+---
+
+ * Resolve env vars at compile time in bundle options used to build the container
+ * Add the `cache.translation.providers` cache pool, which the Phrase provider uses instead of `cache.app`
+ * Add `CacheWarmer\TranslationsCacheWarmer`, `Command\TranslationDebugCommand`, `Command\TranslationExtractCommand`, `DependencyInjection\TranslationLintCommandPass`, `DependencyInjection\TranslationUpdateCommandPass` and `DependencyInjection\Translator`, which `FrameworkBundle` used to provide
+ * Add `TranslationBundle`, which provides the `translation` configuration and the services previously provided by `FrameworkBundle` under `framework.translator`
+ * Preserve the XLIFF `<source>` element when loading and dumping a file, instead of overwriting it with the message key
+ * Add a locale-aware `Plural-Forms` header to the output of `PoFileDumper`
+ * Add `translation:update-xliff-sources` command to fill the `<source>` tags of XLIFF files with the default locale's translations
+ * Add support for ternary, null-coalescing and `match` expressions, interpolated strings, variables and values returned by methods when extracting translation messages from PHP files
+ * Add argument `$skipValidationDirs` to `XliffFileLoader` to load the XLIFF files of these directories without validating them against the schema
+ * Add `HtmlTranslator` to translate messages whose tags are replaced by HTML elements while everything else is escaped
+ * Add `getGlobalParameters()` to `LoggingTranslator` and `PseudoLocalizationTranslator`
+
+8.1
+---
+
+ * Add support for XLIFF 2.1 and 2.2
+ * Add support for XLIFF 2.2 PGS (Plural, Gender, and Select Module)
+ * Add `LocaleFallbackProvider`
+ * Always set `LIBXML_NONET` when loading XML in `XliffLintCommand` and `XliffUtils`, and when loading HTML in `PseudoLocalizationTranslator`
+
+8.0
+---
+
+ * Remove the `$escape` parameter from `CsvFileLoader::setCsvControl()`
+ * Make `DataCollectorTranslator` class `final`
+ * Remove `ProviderFactoryTestCase`, extend `AbstractProviderFactoryTestCase` instead
+ * Remove `TranslatableMessage::__toString()` method, use `trans()` or `getMessage()` instead
+
+7.4
+---
+
+ * Make the extractor alias optional
+ * Deprecate `TranslatableMessage::__toString`
+ * Add `Symfony\Component\Translation\StaticMessage`
+
+7.3
+---
+
+ * Add `Translator::addGlobalParameter()` to allow defining global translation parameters
+
+7.2
+---
+
+ * Deprecate `ProviderFactoryTestCase`, extend `AbstractProviderFactoryTestCase` instead
+
+   The `testIncompleteDsnException()` test is no longer provided by default. If you make use of it by implementing the `incompleteDsnProvider()` data providers,
+   you now need to use the `IncompleteDsnTestTrait`.
+
+ * Make `ProviderFactoryTestCase` and `ProviderTestCase` compatible with PHPUnit 10+
+ * Add `lint:translations` command
+ * Deprecate passing an escape character to `CsvFileLoader::setCsvControl()`
+ * Make Xliff 2.0 attributes in segment element available as `segment-attributes`
+   metadata returned by `XliffFileLoader` and make `XliffFileDumper` write them to the file
+
+7.1
+---
+
+ * Mark class `DataCollectorTranslator` as `final`
+
+7.0
+---
+
+ * Remove `PhpStringTokenParser`
+ * Remove `PhpExtractor` in favor of `PhpAstExtractor`
+
 6.4
 ---
 

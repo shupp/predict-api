@@ -32,10 +32,7 @@ class Esi extends AbstractSurrogate
         return 'esi';
     }
 
-    /**
-     * @return void
-     */
-    public function addSurrogateControl(Response $response)
+    public function addSurrogateControl(Response $response): void
     {
         if (str_contains($response->getContent(), '<esi:include')) {
             $response->headers->set('Surrogate-Control', 'content="ESI/1.0"');
@@ -50,7 +47,7 @@ class Esi extends AbstractSurrogate
             $alt ? \sprintf(' alt="%s"', $alt) : ''
         );
 
-        if (!empty($comment)) {
+        if ($comment) {
             return \sprintf("<esi:comment text=\"%s\" />\n%s", $comment, $html);
         }
 
@@ -60,17 +57,17 @@ class Esi extends AbstractSurrogate
     public function process(Request $request, Response $response): Response
     {
         $type = $response->headers->get('Content-Type');
-        if (empty($type)) {
+        if (!$type) {
             $type = 'text/html';
         }
 
         $parts = explode(';', $type);
-        if (!\in_array($parts[0], $this->contentTypes)) {
+        if (!\in_array($parts[0], $this->contentTypes, true)) {
             return $response;
         }
 
         // we don't use a proper XML parser here as we can have ESI tags in a plain text response
-        $content = $response->getContent();
+        [$content, $sections] = self::maskCdataSections($response->getContent(), true);
         $content = preg_replace('#<esi\:remove>.*?</esi\:remove>#s', '', $content);
         $content = preg_replace('#<esi\:comment[^>]+>#s', '', $content);
 
@@ -92,7 +89,7 @@ class Esi extends AbstractSurrogate
             $chunks[$i] = $boundary.$options['src']."\n".($options['alt'] ?? '')."\n".('continue' === ($options['onerror'] ?? ''))."\n";
             $i += 2;
         }
-        $content = $boundary.implode('', $chunks).$boundary;
+        $content = $boundary.strtr(implode('', $chunks), $sections).$boundary;
 
         $response->setContent($content);
         $response->headers->set('X-Body-Eval', 'ESI');

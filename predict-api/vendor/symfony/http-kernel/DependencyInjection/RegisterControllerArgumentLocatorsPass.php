@@ -12,7 +12,7 @@
 namespace Symfony\Component\HttpKernel\DependencyInjection;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\DependencyInjection\Attribute\AutowireCallable;
+use Symfony\Component\DependencyInjection\Attribute\AutowireInline;
 use Symfony\Component\DependencyInjection\Attribute\Target;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
@@ -25,6 +25,8 @@ use Symfony\Component\DependencyInjection\TypedReference;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
+use Symfony\Component\HttpKernel\Attribute\MapQueryString;
+use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\VarExporter\ProxyHelper;
 
 /**
@@ -34,10 +36,7 @@ use Symfony\Component\VarExporter\ProxyHelper;
  */
 class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
 {
-    /**
-     * @return void
-     */
-    public function process(ContainerBuilder $container)
+    public function process(ContainerBuilder $container): void
     {
         if (!$container->hasDefinition('argument_resolver.service') && !$container->hasDefinition('argument_resolver.not_tagged_controller')) {
             return;
@@ -46,15 +45,15 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
         $parameterBag = $container->getParameterBag();
         $controllers = [];
         $controllerClasses = [];
+        $propertyInfoClasses = [];
+        $propertyInfoWarmer = $container->hasDefinition('property_info.cache_warmer') ? $container->getDefinition('property_info.cache_warmer') : null;
 
         $publicAliases = [];
         foreach ($container->getAliases() as $id => $alias) {
-            if ($alias->isPublic() && !$alias->isPrivate()) {
+            if ($alias->isPublic()) {
                 $publicAliases[(string) $alias][] = $id;
             }
         }
-
-        $emptyAutowireAttributes = class_exists(Autowire::class) ? null : [];
 
         foreach ($container->findTaggedServiceIds('controller.service_arguments', true) as $id => $tags) {
             $def = $container->getDefinition($id);
@@ -127,11 +126,28 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
 
                 // create a per-method map of argument-names to service/type-references
                 $args = [];
+                $erroredIds = 0;
                 foreach ($parameters as $p) {
+                    if ($propertyInfoWarmer) {
+                        $payloadAttributes = $p->getAttributes(MapRequestPayload::class, \ReflectionAttribute::IS_INSTANCEOF);
+                        if ($payloadAttributes || $p->getAttributes(MapQueryString::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+                            if (($mappedClass = ProxyHelper::exportType($p, true)) && class_exists($mappedClass)) {
+                                $propertyInfoClasses[$mappedClass] = true;
+                            }
+
+                            foreach ($payloadAttributes as $attribute) {
+                                $attributeArguments = $attribute->getArguments();
+                                if (($mappedClass = $attributeArguments['type'] ?? $attributeArguments[5] ?? null) && \is_string($mappedClass) && class_exists($mappedClass)) {
+                                    $propertyInfoClasses[$mappedClass] = true;
+                                }
+                            }
+                        }
+                    }
+
                     /** @var \ReflectionParameter $p */
                     $type = preg_replace('/(^|[(|&])\\\\/', '\1', $target = ltrim(ProxyHelper::exportType($p) ?? '', '?'));
                     $invalidBehavior = ContainerInterface::IGNORE_ON_INVALID_REFERENCE;
-                    $autowireAttributes = $autowire ? $emptyAutowireAttributes : [];
+                    $autowireAttributes = null;
                     $parsedName = $p->name;
                     $k = null;
 
@@ -139,7 +155,7 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                         $target = $arguments[$r->name][$p->name];
                         if ('?' !== $target[0]) {
                             $invalidBehavior = ContainerInterface::RUNTIME_EXCEPTION_ON_INVALID_REFERENCE;
-                        } elseif ('' === $target = (string) substr($target, 1)) {
+                        } elseif ('' === $target = substr($target, 1)) {
                             throw new InvalidArgumentException(\sprintf('A "controller.service_arguments" tag must have non-empty "id" attributes for service "%s".', $id));
                         } elseif ($p->allowsNull() && !$p->isOptional()) {
                             $invalidBehavior = ContainerInterface::NULL_ON_INVALID_REFERENCE;
@@ -157,7 +173,7 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                         $args[$p->name] = $bindingValue;
 
                         continue;
-                    } elseif (!$autowire || (!($autowireAttributes ??= $p->getAttributes(Autowire::class, \ReflectionAttribute::IS_INSTANCEOF)) && (!$type || '\\' !== $target[0]))) {
+                    } elseif (!$autowire || (!($autowireAttributes = $p->getAttributes(Autowire::class, \ReflectionAttribute::IS_INSTANCEOF)) && (!$type || !\in_array($target[0], ['\\', '('], true)))) {
                         continue;
                     } elseif (!$autowireAttributes && is_subclass_of($type, \UnitEnum::class)) {
                         // do not attempt to register enum typed arguments if not already present in bindings
@@ -175,11 +191,9 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                         $attribute = $autowireAttributes[0]->newInstance();
                         $value = $parameterBag->resolveValue($attribute->value);
 
-                        if ($attribute instanceof AutowireCallable) {
-                            $value = $attribute->buildDefinition($value, $type, $p);
-                        }
-
-                        if ($value instanceof Reference) {
+                        if ($attribute instanceof AutowireInline) {
+                            $args[$p->name] = $attribute->buildDefinition($value, $type, $p);
+                        } elseif ($value instanceof Reference) {
                             $args[$p->name] = $type ? new TypedReference($value, $type, $invalidBehavior, $p->name) : new Reference($value, $invalidBehavior);
                         } else {
                             $args[$p->name] = new Reference('.value.'.$container->hash($value));
@@ -191,7 +205,9 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                         continue;
                     }
 
-                    if ($type && !$p->isOptional() && !$p->allowsNull() && !class_exists($type) && !interface_exists($type, false)) {
+                    $types = $type ? array_diff(preg_split('/[()|&]++/', $type, -1, \PREG_SPLIT_NO_EMPTY), ['int', 'string', 'array', 'bool', 'float', 'iterable', 'object', 'callable', 'null']) : [];
+
+                    if ($types && !$p->isOptional() && !$p->allowsNull() && $types !== array_filter($types, static fn ($t) => class_exists($t) || interface_exists($t, false))) {
                         $message = \sprintf('Cannot determine controller argument for "%s::%s()": the $%s argument is type-hinted with the non-existent class or interface: "%s".', $class, $r->name, $p->name, $type);
 
                         // see if the type-hint lives in the same namespace as the controller
@@ -203,6 +219,7 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                             ->addError($message);
 
                         $args[$p->name] = new Reference($erroredId, ContainerInterface::RUNTIME_EXCEPTION_ON_INVALID_REFERENCE);
+                        ++$erroredIds;
                     } else {
                         $targetAttribute = null;
                         $name = Target::parseName($p, $targetAttribute);
@@ -212,7 +229,7 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
                 }
                 // register the maps as a per-method service-locators
                 if ($args) {
-                    $controllers[$id.'::'.$r->name] = ServiceLocatorTagPass::register($container, $args);
+                    $controllers[$id.'::'.$r->name] = ServiceLocatorTagPass::register($container, $args, \count($args) !== $erroredIds ? $id.'::'.$r->name.'()' : null);
 
                     foreach ($publicAliases[$id] ?? [] as $alias) {
                         $controllers[$alias.'::'.$r->name] = clone $controllers[$id.'::'.$r->name];
@@ -238,6 +255,17 @@ class RegisterControllerArgumentLocatorsPass implements CompilerPassInterface
         if ($container->hasDefinition('controller_resolver')) {
             $container->getDefinition('controller_resolver')
                 ->addMethodCall('allowControllers', [array_unique($controllerClasses)]);
+        }
+
+        if ($container->hasDefinition('serialize_controller_result_listener.cache_warmer')) {
+            $container->getDefinition('serialize_controller_result_listener.cache_warmer')
+                ->replaceArgument(0, array_values(array_unique($controllerClasses)));
+        }
+
+        if ($propertyInfoWarmer && $propertyInfoClasses) {
+            $classes = array_unique(array_merge($propertyInfoWarmer->getArgument(1), array_keys($propertyInfoClasses)));
+            sort($classes);
+            $propertyInfoWarmer->replaceArgument(1, $classes);
         }
     }
 }

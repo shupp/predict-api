@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HttpKernel\Fragment;
 
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Controller\ControllerReference;
@@ -27,13 +28,11 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
  */
 class InlineFragmentRenderer extends RoutableFragmentRenderer
 {
-    private HttpKernelInterface $kernel;
-    private ?EventDispatcherInterface $dispatcher;
-
-    public function __construct(HttpKernelInterface $kernel, ?EventDispatcherInterface $dispatcher = null)
-    {
-        $this->kernel = $kernel;
-        $this->dispatcher = $dispatcher;
+    public function __construct(
+        private HttpKernelInterface $kernel,
+        private ?EventDispatcherInterface $dispatcher = null,
+        private ?LoggerInterface $logger = null,
+    ) {
     }
 
     /**
@@ -83,6 +82,9 @@ class InlineFragmentRenderer extends RoutableFragmentRenderer
                 $event = new ExceptionEvent($this->kernel, $request, HttpKernelInterface::SUB_REQUEST, $e);
 
                 $this->dispatcher->dispatch($event, KernelEvents::EXCEPTION);
+            } elseif (isset($options['alt'])) {
+                // the message quotes the one of the exception: a "{exception}" in it must not expand to the context below
+                $this->logger?->warning(str_replace('{exception}', '{ exception }', \sprintf('Exception thrown when rendering the "%s" fragment, using its "alt" URI instead (%s: %s at %s line %s)', $reference?->controller ?? $uri, get_debug_type($e), $e->getMessage(), basename($e->getFile()), $e->getLine())), ['exception' => $e]);
             }
 
             // let's clean up the output buffers that were created by the sub-request
@@ -103,10 +105,7 @@ class InlineFragmentRenderer extends RoutableFragmentRenderer
         }
     }
 
-    /**
-     * @return Request
-     */
-    protected function createSubRequest(string $uri, Request $request)
+    protected function createSubRequest(string $uri, Request $request): Request
     {
         $cookies = $request->cookies->all();
         $server = $request->server->all();
@@ -125,15 +124,16 @@ class InlineFragmentRenderer extends RoutableFragmentRenderer
         unset($server['HTTP_IF_MODIFIED_SINCE']);
         unset($server['HTTP_IF_NONE_MATCH']);
 
-        $subRequest = Request::create($uri, 'get', [], $cookies, [], $server);
+        // an empty content keeps the sub-request from reading the body of the main request from php://input
+        $subRequest = Request::create($uri, 'get', [], $cookies, [], $server, '');
 
         static $setSession;
 
         $setSession ??= \Closure::bind(static function ($subRequest, $request) { $subRequest->session = $request->session; }, null, Request::class);
         $setSession($subRequest, $request);
 
-        if ($request->get('_format')) {
-            $subRequest->attributes->set('_format', $request->get('_format'));
+        if ($request->attributes->has('_format')) {
+            $subRequest->attributes->set('_format', $request->attributes->get('_format'));
         }
         if ($request->getDefaultLocale() !== $request->getLocale()) {
             $subRequest->setLocale($request->getLocale());

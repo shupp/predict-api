@@ -18,8 +18,8 @@ return array_replace_recursive(require __DIR__.'/en.php', [
         'LT' => 'HH:mm',
         'LTS' => 'HH:mm:ss',
         'L' => 'DD/MM/YYYY',
-        'LL' => 'dd-MMM-YYYY',
-        'LLL' => 'dd MMMM YYYY HH:mm',
+        'LL' => 'DD-MMM-YYYY',
+        'LLL' => 'DD MMMM YYYY HH:mm',
         'LLLL' => 'dddd, MMMM D, YYYY HH:mm',
     ],
     'months' => ['Amajjii', 'Guraandhala', 'Bitooteessa', 'Elba', 'Caamsa', 'Waxabajjii', 'Adooleessa', 'Hagayya', 'Fuulbana', 'Onkololeessa', 'Sadaasa', 'Muddee'],
@@ -27,6 +27,7 @@ return array_replace_recursive(require __DIR__.'/en.php', [
     'weekdays' => ['Dilbata', 'Wiixata', 'Qibxata', 'Roobii', 'Kamiisa', 'Jimaata', 'Sanbata'],
     'weekdays_short' => ['Dil', 'Wix', 'Qib', 'Rob', 'Kam', 'Jim', 'San'],
     'weekdays_min' => ['Dil', 'Wix', 'Qib', 'Rob', 'Kam', 'Jim', 'San'],
+    'first_day_of_week' => 0,
     'day_of_first_week_of_year' => 1,
     'meridiem' => ['WD', 'WB'],
 

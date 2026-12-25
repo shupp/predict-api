@@ -23,25 +23,25 @@
  */
 return [
     'year' => ':count yıl',
-    'a_year' => '{1}bir yıl|]1,Inf[:count yıl',
+    'a_year' => '{1}bir yıl|[-Inf,Inf]:count yıl',
     'y' => ':county',
     'month' => ':count ay',
-    'a_month' => '{1}bir ay|]1,Inf[:count ay',
+    'a_month' => '{1}bir ay|[-Inf,Inf]:count ay',
     'm' => ':countay',
     'week' => ':count hafta',
-    'a_week' => '{1}bir hafta|]1,Inf[:count hafta',
+    'a_week' => '{1}bir hafta|[-Inf,Inf]:count hafta',
     'w' => ':counth',
     'day' => ':count gün',
-    'a_day' => '{1}bir gün|]1,Inf[:count gün',
+    'a_day' => '{1}bir gün|[-Inf,Inf]:count gün',
     'd' => ':countg',
     'hour' => ':count saat',
-    'a_hour' => '{1}bir saat|]1,Inf[:count saat',
+    'a_hour' => '{1}bir saat|[-Inf,Inf]:count saat',
     'h' => ':countsa',
     'minute' => ':count dakika',
-    'a_minute' => '{1}bir dakika|]1,Inf[:count dakika',
+    'a_minute' => '{1}bir dakika|[-Inf,Inf]:count dakika',
     'min' => ':countdk',
     'second' => ':count saniye',
-    'a_second' => '{1}birkaç saniye|]1,Inf[:count saniye',
+    'a_second' => '{1}birkaç saniye|[-Inf,Inf]:count saniye',
     's' => ':countsn',
     'ago' => ':time önce',
     'from_now' => ':time sonra',
@@ -51,6 +51,7 @@ return [
     'diff_today' => 'bugün',
     'diff_today_regexp' => 'bugün(?:\\s+saat)?',
     'diff_yesterday' => 'dün',
+    'diff_yesterday_regexp' => 'dün(?:\\s+saat)?',
     'diff_tomorrow' => 'yarın',
     'diff_tomorrow_regexp' => 'yarın(?:\\s+saat)?',
     'diff_before_yesterday' => 'evvelsi gün',
@@ -71,7 +72,7 @@ return [
         'lastWeek' => '[geçen] dddd [saat] LT',
         'sameElse' => 'L',
     ],
-    'ordinal' => function ($number, $period) {
+    'ordinal' => static function ($number, $period) {
         switch ($period) {
             case 'd':
             case 'D':
@@ -100,6 +101,7 @@ return [
                     9 => '\'uncu',
                     10 => '\'uncu',
                     30 => '\'uncu',
+                    40 => '\'ıncı',
                     60 => '\'ıncı',
                     90 => '\'ıncı',
                 ];

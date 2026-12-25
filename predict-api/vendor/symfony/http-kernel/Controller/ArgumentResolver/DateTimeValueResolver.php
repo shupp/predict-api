@@ -14,7 +14,6 @@ namespace Symfony\Component\HttpKernel\Controller\ArgumentResolver;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Attribute\MapDateTime;
-use Symfony\Component\HttpKernel\Controller\ArgumentValueResolverInterface;
 use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -25,21 +24,11 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * @author Benjamin Eberlei <kontakt@beberlei.de>
  * @author Tim Goudriaan <tim@codedmonkey.com>
  */
-final class DateTimeValueResolver implements ArgumentValueResolverInterface, ValueResolverInterface
+final class DateTimeValueResolver implements ValueResolverInterface
 {
     public function __construct(
         private readonly ?ClockInterface $clock = null,
     ) {
-    }
-
-    /**
-     * @deprecated since Symfony 6.2, use resolve() instead
-     */
-    public function supports(Request $request, ArgumentMetadata $argument): bool
-    {
-        @trigger_deprecation('symfony/http-kernel', '6.2', 'The "%s()" method is deprecated, use "resolve()" instead.', __METHOD__);
-
-        return is_a($argument->getType(), \DateTimeInterface::class, true) && $request->attributes->has($argument->getName());
     }
 
     public function resolve(Request $request, ArgumentMetadata $argument): array
@@ -51,7 +40,7 @@ final class DateTimeValueResolver implements ArgumentValueResolverInterface, Val
         $value = $request->attributes->get($argument->getName());
         $class = \DateTimeInterface::class === $argument->getType() ? \DateTimeImmutable::class : $argument->getType();
 
-        if (!$value) {
+        if (null === $value || '' === $value) {
             if ($argument->isNullable()) {
                 return [null];
             }
@@ -73,7 +62,11 @@ final class DateTimeValueResolver implements ArgumentValueResolverInterface, Val
         }
 
         if (null !== $format) {
-            $date = $class::createFromFormat($format, $value, $this->clock?->now()->getTimeZone());
+            try {
+                $date = $class::createFromFormat($format, $value, $this->clock?->now()->getTimeZone());
+            } catch (\ValueError) {
+                $date = false;
+            }
 
             if (($class::getLastErrors() ?: ['warning_count' => 0])['warning_count']) {
                 $date = false;

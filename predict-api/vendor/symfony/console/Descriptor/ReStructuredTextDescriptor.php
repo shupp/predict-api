@@ -72,7 +72,7 @@ class ReStructuredTextDescriptor extends Descriptor
         if ($option->isNegatable()) {
             $name .= '|\-\-no-'.$option->getName();
         }
-        if ($option->getShortcut()) {
+        if (null !== $option->getShortcut()) {
             $name .= '|-'.str_replace('|', '|-', $option->getShortcut());
         }
 
@@ -85,6 +85,8 @@ class ReStructuredTextDescriptor extends Descriptor
             .'- **Is value required**: '.($option->isValueRequired() ? 'yes' : 'no')."\n"
             .'- **Is multiple**: '.($option->isArray() ? 'yes' : 'no')."\n"
             .'- **Is negatable**: '.($option->isNegatable() ? 'yes' : 'no')."\n"
+            .'- **Is deprecated**: '.($option->isDeprecated() ? 'yes' : 'no')."\n"
+            .'- **Is hidden**: '.($option->isHidden() ? 'yes' : 'no')."\n"
             .'- **Default**: ``'.str_replace("\n", '', var_export($option->getDefault(), true)).'``'."\n"
         );
     }
@@ -92,21 +94,21 @@ class ReStructuredTextDescriptor extends Descriptor
     protected function describeInputDefinition(InputDefinition $definition, array $options = []): void
     {
         if ($showArguments = ((bool) $definition->getArguments())) {
-            $this->write("Arguments\n".str_repeat($this->subsubsectionChar, 9))."\n\n";
+            $this->write("Arguments\n".str_repeat($this->subsubsectionChar, 9));
             foreach ($definition->getArguments() as $argument) {
                 $this->write("\n\n");
-                $this->describeInputArgument($argument);
+                $this->describeInputArgument($argument, $options);
             }
         }
 
-        if ($nonDefaultOptions = $this->getNonDefaultOptions($definition)) {
+        if ($inputOptions = $this->removeHiddenOptions($this->getNonDefaultOptions($definition), $options)) {
             if ($showArguments) {
                 $this->write("\n\n");
             }
 
             $this->write("Options\n".str_repeat($this->subsubsectionChar, 7)."\n\n");
-            foreach ($nonDefaultOptions as $option) {
-                $this->describeInputOption($option);
+            foreach ($inputOptions as $option) {
+                $this->describeInputOption($option, $options);
                 $this->write("\n");
             }
         }
@@ -145,9 +147,9 @@ class ReStructuredTextDescriptor extends Descriptor
         }
 
         $definition = $command->getDefinition();
-        if ($definition->getOptions() || $definition->getArguments()) {
+        if ($this->removeHiddenOptions($definition->getOptions(), $options) || $definition->getArguments()) {
             $this->write("\n\n");
-            $this->describeInputDefinition($definition);
+            $this->describeInputDefinition($definition, $options);
         }
     }
 
@@ -217,6 +219,7 @@ class ReStructuredTextDescriptor extends Descriptor
     {
         $globalOptions = [
             'help',
+            'silent',
             'quiet',
             'verbose',
             'version',
@@ -226,7 +229,7 @@ class ReStructuredTextDescriptor extends Descriptor
         $nonDefaultOptions = [];
         foreach ($definition->getOptions() as $option) {
             // Skip global options.
-            if (!\in_array($option->getName(), $globalOptions)) {
+            if (!\in_array($option->getName(), $globalOptions, true)) {
                 $nonDefaultOptions[] = $option;
             }
         }

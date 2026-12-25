@@ -32,22 +32,17 @@ interface AttributeBagInterface extends SessionBagInterface
 
     /**
      * Sets an attribute.
-     *
-     * @return void
      */
-    public function set(string $name, mixed $value);
+    public function set(string $name, mixed $value): void;
 
     /**
      * Returns attributes.
      *
-     * @return array<string, mixed>
+     * @return array<mixed>
      */
     public function all(): array;
 
-    /**
-     * @return void
-     */
-    public function replace(array $attributes);
+    public function replace(array $attributes): void;
 
     /**
      * Removes an attribute.

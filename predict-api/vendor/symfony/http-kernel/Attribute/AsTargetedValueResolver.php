@@ -12,13 +12,15 @@
 namespace Symfony\Component\HttpKernel\Attribute;
 
 /**
- * Service tag to autoconfigure targeted value resolvers.
+ * Registers a value resolver that runs only for the controller arguments that request it with #[ValueResolver].
  */
 #[\Attribute(\Attribute::TARGET_CLASS)]
 class AsTargetedValueResolver
 {
-    public function __construct(
-        public readonly ?string $name = null,
-    ) {
+    /**
+     * @param string|null $name The name with which the resolver can be targeted
+     */
+    public function __construct(public readonly ?string $name = null)
+    {
     }
 }

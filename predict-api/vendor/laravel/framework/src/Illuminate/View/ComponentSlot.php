@@ -1,0 +1,105 @@
+<?php
+
+namespace Illuminate\View;
+
+use Illuminate\Contracts\Support\Htmlable;
+use InvalidArgumentException;
+use Stringable;
+
+use function function_exists;
+use function is_string;
+
+class ComponentSlot implements Htmlable, Stringable
+{
+    /**
+     * The slot attribute bag.
+     *
+     * @var \Illuminate\View\ComponentAttributeBag
+     */
+    public $attributes;
+
+    /**
+     * Create a new slot instance.
+     *
+     * @param  string  $contents  The slot contents.
+     * @param  array  $attributes
+     */
+    public function __construct(
+        protected $contents = '',
+        $attributes = [],
+    ) {
+        $this->withAttributes($attributes);
+    }
+
+    /**
+     * Set the extra attributes that the slot should make available.
+     *
+     * @return $this
+     */
+    public function withAttributes(array $attributes)
+    {
+        $this->attributes = new ComponentAttributeBag($attributes);
+
+        return $this;
+    }
+
+    /**
+     * Get the slot's HTML string.
+     *
+     * @return string
+     */
+    public function toHtml()
+    {
+        return $this->contents;
+    }
+
+    /**
+     * Determine if the slot is empty.
+     *
+     * @return bool
+     */
+    public function isEmpty()
+    {
+        return $this->contents === '';
+    }
+
+    /**
+     * Determine if the slot is not empty.
+     *
+     * @return bool
+     */
+    public function isNotEmpty()
+    {
+        return ! $this->isEmpty();
+    }
+
+    /**
+     * Determine if the slot has non-comment content.
+     *
+     * @return bool
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function hasActualContent(callable|string|null $callable = null)
+    {
+        if (is_string($callable) && ! function_exists($callable)) {
+            throw new InvalidArgumentException('Callable does not exist.');
+        }
+
+        return filter_var(
+            $this->contents,
+            FILTER_CALLBACK,
+            ['options' => $callable ?? fn ($input) => trim(preg_replace("/<!--([\s\S]*?)-->/", '', $input))]
+        ) !== '';
+    }
+
+    /**
+     * Get the slot's HTML string.
+     *
+     * @return string
+     */
+    public function __toString()
+    {
+        return $this->toHtml();
+    }
+}

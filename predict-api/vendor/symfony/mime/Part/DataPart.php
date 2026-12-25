@@ -19,9 +19,6 @@ use Symfony\Component\Mime\Header\Headers;
  */
 class DataPart extends TextPart
 {
-    /** @internal */
-    protected array $_parent;
-
     private ?string $filename = null;
     private string $mediaType;
     private ?string $cid = null;
@@ -31,7 +28,7 @@ class DataPart extends TextPart
      */
     public function __construct($body, ?string $filename = null, ?string $contentType = null, ?string $encoding = null)
     {
-        if ($body instanceof File && !$filename) {
+        if ($body instanceof File && !isset($filename[0])) {
             $filename = $body->getFilename();
         }
 
@@ -47,9 +44,14 @@ class DataPart extends TextPart
         $this->setDisposition('attachment');
     }
 
-    public static function fromPath(string $path, ?string $name = null, ?string $contentType = null): self
+    /**
+     * @param string|null $encoding The Content-Transfer-Encoding of the part, "base64" or "8bit" in a FormDataPart when null
+     */
+    public static function fromPath(string $path, ?string $name = null, ?string $contentType = null/* , ?string $encoding = null */): self
     {
-        return new self(new File($path), $name, $contentType);
+        $encoding = 3 < \func_num_args() ? func_get_arg(3) : null;
+
+        return new self(new File($path), $name, $contentType, $encoding);
     }
 
     /**
@@ -66,7 +68,7 @@ class DataPart extends TextPart
     public function setContentId(string $cid): static
     {
         if (!str_contains($cid, '@')) {
-            throw new InvalidArgumentException(\sprintf('Invalid cid "%s".', $cid));
+            throw new InvalidArgumentException(\sprintf('The "%s" CID is invalid as it doesn\'t contain an "@".', $cid));
         }
 
         $this->cid = $cid;
@@ -129,40 +131,33 @@ class DataPart extends TextPart
         return bin2hex(random_bytes(16)).'@symfony';
     }
 
-    public function __sleep(): array
+    public function __serialize(): array
     {
-        // converts the body to a string
-        parent::__sleep();
+        $parent = parent::__serialize();
+        $headers = $parent['_headers'];
+        unset($parent['_headers']);
 
-        $this->_parent = [];
-        foreach (['body', 'charset', 'subtype', 'disposition', 'name', 'encoding'] as $name) {
-            $r = new \ReflectionProperty(TextPart::class, $name);
-            $this->_parent[$name] = $r->getValue($this);
-        }
-        $this->_headers = $this->getHeaders();
-
-        return ['_headers', '_parent', 'filename', 'mediaType', 'cid'];
+        return [
+            '_headers' => $headers,
+            '_parent' => $parent,
+            'filename' => $this->filename,
+            'mediaType' => $this->mediaType,
+            'cid' => $this->cid,
+        ];
     }
 
-    /**
-     * @return void
-     */
-    public function __wakeup()
+    public function __unserialize(array $data): void
     {
-        $r = new \ReflectionProperty(AbstractPart::class, 'headers');
-        $r->setValue($this, $this->_headers);
-        unset($this->_headers);
+        if (!\is_string($data['filename'] ?? $data["\0".self::class."\0filename"] ?? '')
+            || !\is_string($data['mediaType'] ?? $data["\0".self::class."\0mediaType"] ?? null)
+            || !\is_string($data['cid'] ?? $data["\0".self::class."\0cid"] ?? '')
+        ) {
+            throw new \BadMethodCallException('Cannot unserialize '.self::class);
+        }
 
-        if (!\is_array($this->_parent)) {
-            throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
-        }
-        foreach (['body', 'charset', 'subtype', 'disposition', 'name', 'encoding'] as $name) {
-            if (null !== $this->_parent[$name] && !\is_string($this->_parent[$name]) && !$this->_parent[$name] instanceof File) {
-                throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
-            }
-            $r = new \ReflectionProperty(TextPart::class, $name);
-            $r->setValue($this, $this->_parent[$name]);
-        }
-        unset($this->_parent);
+        parent::__unserialize(['_headers' => $data['_headers'] ?? $data["\0*\0_headers"], ...$data['_parent'] ?? $data["\0*\0_parent"]]);
+        $this->filename = $data['filename'] ?? $data["\0".self::class."\0filename"] ?? null;
+        $this->mediaType = $data['mediaType'] ?? $data["\0".self::class."\0mediaType"];
+        $this->cid = $data['cid'] ?? $data["\0".self::class."\0cid"] ?? null;
     }
 }

@@ -32,10 +32,11 @@ class_exists(SessionBagProxy::class);
  */
 class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Countable
 {
-    protected $storage;
+    protected SessionStorageInterface $storage;
 
     private string $flashName;
     private string $attributeName;
+    private AttributeBagInterface $attributeBag;
     private array $data = [];
     private int $usageIndex = 0;
     private ?\Closure $usageReporter;
@@ -45,7 +46,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         $this->storage = $storage ?? new NativeSessionStorage();
         $this->usageReporter = null === $usageReporter ? null : $usageReporter(...);
 
-        $attributes ??= new AttributeBag();
+        $this->attributeBag = $attributes ??= new AttributeBag();
         $this->attributeName = $attributes->getName();
         $this->registerBag($attributes);
 
@@ -69,10 +70,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->getAttributeBag()->get($name, $default);
     }
 
-    /**
-     * @return void
-     */
-    public function set(string $name, mixed $value)
+    public function set(string $name, mixed $value): void
     {
         $this->getAttributeBag()->set($name, $value);
     }
@@ -82,10 +80,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->getAttributeBag()->all();
     }
 
-    /**
-     * @return void
-     */
-    public function replace(array $attributes)
+    public function replace(array $attributes): void
     {
         $this->getAttributeBag()->replace($attributes);
     }
@@ -95,10 +90,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->getAttributeBag()->remove($name);
     }
 
-    /**
-     * @return void
-     */
-    public function clear()
+    public function clear(): void
     {
         $this->getAttributeBag()->clear();
     }
@@ -115,7 +107,14 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
      */
     public function getIterator(): \ArrayIterator
     {
-        return new \ArrayIterator($this->getAttributeBag()->all());
+        return new
+            /** @extends \ArrayIterator<string, mixed> */
+            class($this->getAttributeBag()->all()) extends \ArrayIterator {
+                public function key(): string
+                {
+                    return (string) parent::key();
+                }
+            };
     }
 
     /**
@@ -143,7 +142,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
             }
         }
         foreach ($this->data as &$data) {
-            if (!empty($data)) {
+            if ($data) {
                 return false;
             }
         }
@@ -163,11 +162,12 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->storage->regenerate($destroy, $lifetime);
     }
 
-    /**
-     * @return void
-     */
-    public function save()
+    public function save(): void
     {
+        if ($this->attributeBag instanceof AttributeBag) {
+            $this->attributeBag->reportChangesWithoutSet();
+        }
+
         $this->storage->save();
     }
 
@@ -176,10 +176,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->storage->getId();
     }
 
-    /**
-     * @return void
-     */
-    public function setId(string $id)
+    public function setId(string $id): void
     {
         if ($this->storage->getId() !== $id) {
             $this->storage->setId($id);
@@ -191,10 +188,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->storage->getName();
     }
 
-    /**
-     * @return void
-     */
-    public function setName(string $name)
+    public function setName(string $name): void
     {
         $this->storage->setName($name);
     }
@@ -209,10 +203,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         return $this->storage->getMetadataBag();
     }
 
-    /**
-     * @return void
-     */
-    public function registerBag(SessionBagInterface $bag)
+    public function registerBag(SessionBagInterface $bag): void
     {
         $this->storage->registerBag(new SessionBagProxy($bag, $this->data, $this->usageIndex, $this->usageReporter));
     }

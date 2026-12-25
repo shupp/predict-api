@@ -9,7 +9,7 @@
  */
 namespace PHPUnit\TextUI\Configuration;
 
-use function assert;
+use function count;
 use Iterator;
 
 /**
@@ -44,7 +44,7 @@ final class TestDirectoryCollectionIterator implements Iterator
 
     public function valid(): bool
     {
-        return isset($this->directories[$this->position]);
+        return $this->position < count($this->directories);
     }
 
     /**
@@ -57,8 +57,6 @@ final class TestDirectoryCollectionIterator implements Iterator
 
     public function current(): TestDirectory
     {
-        assert(isset($this->directories[$this->position]));
-
         return $this->directories[$this->position];
     }
 

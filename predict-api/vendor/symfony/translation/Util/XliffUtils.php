@@ -31,7 +31,6 @@ class XliffUtils
      */
     public static function getVersionNumber(\DOMDocument $dom): string
     {
-        /** @var \DOMNode $xliff */
         foreach ($dom->getElementsByTagName('xliff') as $xliff) {
             $version = $xliff->attributes->getNamedItem('version');
             if ($version) {
@@ -61,17 +60,19 @@ class XliffUtils
     {
         $xliffVersion = static::getVersionNumber($dom);
         $internalErrors = libxml_use_internal_errors(true);
-        if ($shouldEnable = self::shouldEnableEntityLoader()) {
-            $disableEntities = libxml_disable_entity_loader(false);
-        }
-        try {
-            $isValid = @$dom->schemaValidateSource(self::getSchema($xliffVersion));
-            if (!$isValid) {
-                return self::getXmlErrors($internalErrors);
+        $pendingErrors = libxml_get_errors();
+
+        // the subset compiles ten times faster than the full XLIFF 1.2 schema, and the documents it accepts are valid against the full schema too
+        if ('1.2' !== $xliffVersion || !@$dom->schemaValidateSource(file_get_contents(__DIR__.'/../Resources/schemas/xliff-core-1.2-subset.xsd'))) {
+            $schema = self::getSchema($xliffVersion);
+            if ('2.2' === $xliffVersion && 'urn:oasis:names:tc:xliff:document:2.0' === $dom->documentElement->namespaceURI) {
+                // Keep accepting XLIFF 2.2 files written with the legacy 2.0 namespace.
+                $schema = str_replace('urn:oasis:names:tc:xliff:document:2.2', 'urn:oasis:names:tc:xliff:document:2.0', $schema);
             }
-        } finally {
-            if ($shouldEnable) {
-                libxml_disable_entity_loader($disableEntities);
+            libxml_clear_errors();
+
+            if (!@$dom->schemaValidateSource($schema)) {
+                return self::getXmlErrors($internalErrors, $pendingErrors);
             }
         }
 
@@ -101,34 +102,6 @@ class XliffUtils
         return $errorsAsString;
     }
 
-    private static function shouldEnableEntityLoader(): bool
-    {
-        static $dom, $schema;
-        if (null === $dom) {
-            $dom = new \DOMDocument();
-            $dom->loadXML('<?xml version="1.0"?><test/>');
-
-            $tmpfile = tempnam(sys_get_temp_dir(), 'symfony');
-            $pid = getmypid();
-            register_shutdown_function(static function () use ($tmpfile, $pid) {
-                if (getmypid() === $pid) {
-                    @unlink($tmpfile);
-                }
-            });
-            $schema = '<?xml version="1.0" encoding="utf-8"?>
-<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">
-  <xsd:include schemaLocation="'.self::getFileUrl($tmpfile).'" />
-</xsd:schema>';
-            file_put_contents($tmpfile, '<?xml version="1.0" encoding="utf-8"?>
-<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">
-  <xsd:element name="test" type="testType" />
-  <xsd:complexType name="testType"/>
-</xsd:schema>');
-        }
-
-        return !@$dom->schemaValidateSource($schema);
-    }
-
     private static function getFileUrl(string $path): string
     {
         if ('\\' === \DIRECTORY_SEPARATOR) {
@@ -147,8 +120,14 @@ class XliffUtils
         if ('1.2' === $xliffVersion) {
             $schemaSource = file_get_contents(__DIR__.'/../Resources/schemas/xliff-core-1.2-transitional.xsd');
             $xmlUri = 'http://www.w3.org/2001/xml.xsd';
-        } elseif ('2.0' === $xliffVersion) {
+        } elseif (\in_array($xliffVersion, ['2.0', '2.1'], true)) {
+            // XLIFF 2.1 adds optional modules (Change Tracking, ITS, ...) on top of 2.0.
+            // We validate 2.1 documents against the 2.0 XSD: 2.1 documents that stick to
+            // the 2.0 core load fine; documents that use 2.1-only modules will fail validation.
             $schemaSource = file_get_contents(__DIR__.'/../Resources/schemas/xliff-core-2.0.xsd');
+            $xmlUri = 'informativeCopiesOf3rdPartySchemas/w3c/xml.xsd';
+        } elseif ('2.2' === $xliffVersion) {
+            $schemaSource = file_get_contents(__DIR__.'/../Resources/schemas/xliff-core-2.2.xsd');
             $xmlUri = 'informativeCopiesOf3rdPartySchemas/w3c/xml.xsd';
         } else {
             throw new InvalidArgumentException(\sprintf('No support implemented for loading XLIFF version "%s".', $xliffVersion));
@@ -192,10 +171,10 @@ class XliffUtils
     /**
      * Returns the XML errors of the internal XML parser.
      */
-    private static function getXmlErrors(bool $internalErrors): array
+    private static function getXmlErrors(bool $internalErrors, array $pendingErrors): array
     {
         $errors = [];
-        foreach (libxml_get_errors() as $error) {
+        foreach ([...$pendingErrors, ...libxml_get_errors()] as $error) {
             $errors[] = [
                 'level' => \LIBXML_ERR_WARNING == $error->level ? 'WARNING' : 'ERROR',
                 'code' => $error->code,

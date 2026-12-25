@@ -10,7 +10,6 @@
 namespace PHPUnit\Util;
 
 use const PHP_OS_FAMILY;
-use function array_any;
 use function assert;
 use function class_exists;
 use function defined;
@@ -21,7 +20,6 @@ use function realpath;
 use function str_starts_with;
 use function sys_get_temp_dir;
 use Composer\Autoload\ClassLoader;
-use DeepCopy\DeepCopy;
 use PharIo\Manifest\Manifest;
 use PharIo\Version\Version as PharIoVersion;
 use PhpParser\Parser;
@@ -34,9 +32,7 @@ use SebastianBergmann\Complexity\Calculator;
 use SebastianBergmann\Diff\Diff;
 use SebastianBergmann\Environment\Runtime;
 use SebastianBergmann\Exporter\Exporter;
-use SebastianBergmann\FileFilter\Filter as FileFilter;
 use SebastianBergmann\FileIterator\Facade as FileIteratorFacade;
-use SebastianBergmann\GitState\State as GitState;
 use SebastianBergmann\GlobalState\Snapshot;
 use SebastianBergmann\Invoker\Invoker;
 use SebastianBergmann\LinesOfCode\Counter;
@@ -48,6 +44,7 @@ use SebastianBergmann\Timer\Timer;
 use SebastianBergmann\Type\TypeName;
 use SebastianBergmann\Version;
 use staabm\SideEffectsDetector\SideEffectsDetector;
+use TheSeer\Tokenizer\Tokenizer;
 
 /**
  * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
@@ -60,9 +57,6 @@ final class ExcludeList
     private const array EXCLUDED_CLASS_NAMES = [
         // composer
         ClassLoader::class => 1,
-
-        // myclabs/deepcopy
-        DeepCopy::class => 1,
 
         // nikic/php-parser
         Parser::class => 1,
@@ -109,12 +103,6 @@ final class ExcludeList
         // sebastian/exporter
         Exporter::class => 1,
 
-        // sebastian/file-filter
-        FileFilter::class => 1,
-
-        // sebastian/git-state
-        GitState::class => 1,
-
         // sebastian/global-state
         Snapshot::class => 1,
 
@@ -138,6 +126,9 @@ final class ExcludeList
 
         // staabm/side-effects-detector
         SideEffectsDetector::class => 1,
+
+        // theseer/tokenizer
+        Tokenizer::class => 1,
     ];
 
     /**
@@ -192,10 +183,13 @@ final class ExcludeList
 
         self::initialize();
 
-        return array_any(
-            self::$directories,
-            static fn (string $directory) => str_starts_with($file, $directory),
-        );
+        foreach (self::$directories as $directory) {
+            if (str_starts_with($file, $directory)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function initialize(): void
@@ -209,13 +203,7 @@ final class ExcludeList
                 continue;
             }
 
-            $directory = new ReflectionClass($className)->getFileName();
-
-            if ($directory === false) {
-                // @codeCoverageIgnoreStart
-                continue;
-                // @codeCoverageIgnoreEnd
-            }
+            $directory = (new ReflectionClass($className))->getFileName();
 
             for ($i = 0; $i < $parent; $i++) {
                 $directory = dirname($directory);

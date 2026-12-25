@@ -24,13 +24,11 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class Store implements StoreInterface
 {
-    protected $root;
     /** @var \SplObjectStorage<Request, string> */
     private \SplObjectStorage $keyCache;
     /** @var array<string, resource> */
     private array $locks = [];
     private int|false $pid;
-    private array $options;
 
     /**
      * Constructor.
@@ -42,25 +40,22 @@ class Store implements StoreInterface
      *
      * @throws \RuntimeException
      */
-    public function __construct(string $root, array $options = [])
-    {
-        $this->root = $root;
+    public function __construct(
+        protected string $root,
+        private array $options = [],
+    ) {
         $this->pid = getmypid();
         if (!is_dir($this->root) && !@mkdir($this->root, 0o777, true) && !is_dir($this->root)) {
             throw new \RuntimeException(\sprintf('Unable to create the store directory (%s).', $this->root));
         }
         $this->keyCache = new \SplObjectStorage();
-        $this->options = array_merge([
-            'private_headers' => ['Set-Cookie'],
-        ], $options);
+        $this->options['private_headers'] ??= ['Set-Cookie'];
     }
 
     /**
      * Cleanups storage.
-     *
-     * @return void
      */
-    public function cleanup()
+    public function cleanup(): void
     {
         $this->resetLocksAfterFork();
 
@@ -193,6 +188,12 @@ class Store implements StoreInterface
     public function write(Request $request, Response $response): string
     {
         $key = $this->getCacheKey($request);
+
+        // A response that varies on "*" never matches another request, so no entry is written
+        if (\in_array('*', $response->getVary(), true)) {
+            return $key;
+        }
+
         $storedEnv = $this->persistRequest($request);
 
         if ($response->headers->has('X-Body-File')) {
@@ -255,17 +256,16 @@ class Store implements StoreInterface
      */
     protected function generateContentDigest(Response $response): string
     {
-        return 'en'.hash('xxh128', $response->getContent());
+        // all the entries with the same digest share one body file, so the hash must resist collisions
+        return 'en'.hash('sha256', $response->getContent());
     }
 
     /**
      * Invalidates all cache entries that match the request.
      *
-     * @return void
-     *
      * @throws \RuntimeException
      */
-    public function invalidate(Request $request)
+    public function invalidate(Request $request): void
     {
         $modified = false;
         $key = $this->getCacheKey($request);
@@ -302,6 +302,11 @@ class Store implements StoreInterface
         }
 
         foreach (preg_split('/[\s,]+/', $vary) as $header) {
+            // "Vary: *" always fails to match, see RFC 9111, section 4.1
+            if ('*' === $header) {
+                return false;
+            }
+
             $key = str_replace('_', '-', strtolower($header));
             $v1 = $env1[$key] ?? null;
             $v2 = $env2[$key] ?? null;
@@ -343,6 +348,29 @@ class Store implements StoreInterface
         $purgedHttps = $this->doPurge($https);
 
         return $purgedHttp || $purgedHttps;
+    }
+
+    /**
+     * Removes all the entries of the store and releases the locks it holds.
+     */
+    public function clear(): void
+    {
+        $this->cleanup();
+        $this->keyCache = new \SplObjectStorage();
+
+        if (!is_dir($this->root)) {
+            return;
+        }
+
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+
+        foreach ($files as $file) {
+            if ($file->isDir()) {
+                @rmdir($file->getPathname());
+            } else {
+                @unlink($file->getPathname());
+            }
+        }
     }
 
     /**
@@ -419,10 +447,7 @@ class Store implements StoreInterface
         return true;
     }
 
-    /**
-     * @return string
-     */
-    public function getPath(string $key)
+    public function getPath(string $key): string
     {
         return $this->root.\DIRECTORY_SEPARATOR.substr($key, 0, 2).\DIRECTORY_SEPARATOR.substr($key, 2, 2).\DIRECTORY_SEPARATOR.substr($key, 4, 2).\DIRECTORY_SEPARATOR.substr($key, 6);
     }
@@ -439,7 +464,16 @@ class Store implements StoreInterface
      */
     protected function generateCacheKey(Request $request): string
     {
-        return 'md'.hash('sha256', $request->getUri());
+        $key = $request->getUri();
+
+        if ('QUERY' === $request->getMethod()) {
+            // add null byte to separate the URI from the body and avoid boundary collisions
+            // which could lead to cache poisoning
+            // the content type is added as it tells how the body is read
+            $key .= "\0".$request->headers->get('Content-Type', '')."\0".$request->getContent();
+        }
+
+        return 'md'.hash('sha256', $key);
     }
 
     /**

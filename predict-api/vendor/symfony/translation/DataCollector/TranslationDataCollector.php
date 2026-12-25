@@ -25,11 +25,9 @@ use Symfony\Component\VarDumper\Cloner\Data;
  */
 class TranslationDataCollector extends DataCollector implements LateDataCollectorInterface
 {
-    private DataCollectorTranslator $translator;
-
-    public function __construct(DataCollectorTranslator $translator)
-    {
-        $this->translator = $translator;
+    public function __construct(
+        private DataCollectorTranslator $translator,
+    ) {
     }
 
     public function lateCollect(): void
@@ -46,6 +44,7 @@ class TranslationDataCollector extends DataCollector implements LateDataCollecto
     {
         $this->data['locale'] = $this->translator->getLocale();
         $this->data['fallback_locales'] = $this->translator->getFallbackLocales();
+        $this->data['global_parameters'] = $this->translator->getGlobalParameters();
     }
 
     public function reset(): void
@@ -86,6 +85,14 @@ class TranslationDataCollector extends DataCollector implements LateDataCollecto
         return (isset($this->data['fallback_locales']) && \count($this->data['fallback_locales']) > 0) ? $this->data['fallback_locales'] : [];
     }
 
+    /**
+     * @internal
+     */
+    public function getGlobalParameters(): Data|array
+    {
+        return $this->data['global_parameters'] ?? [];
+    }
+
     public function getName(): string
     {
         return 'translation';
@@ -100,7 +107,6 @@ class TranslationDataCollector extends DataCollector implements LateDataCollecto
             if (!isset($result[$messageId])) {
                 $message['count'] = 1;
                 $message['parameters'] = !empty($message['parameters']) ? [$message['parameters']] : [];
-                $messages[$key]['translation'] = $this->sanitizeString($message['translation']);
                 $result[$messageId] = $message;
             } else {
                 if (!empty($message['parameters'])) {
@@ -129,20 +135,5 @@ class TranslationDataCollector extends DataCollector implements LateDataCollecto
         }
 
         return $count;
-    }
-
-    private function sanitizeString(string $string, int $length = 80): string
-    {
-        $string = trim(preg_replace('/\s+/', ' ', $string));
-
-        if (false !== $encoding = mb_detect_encoding($string, null, true)) {
-            if (mb_strlen($string, $encoding) > $length) {
-                return mb_substr($string, 0, $length - 3, $encoding).'...';
-            }
-        } elseif (\strlen($string) > $length) {
-            return substr($string, 0, $length - 3).'...';
-        }
-
-        return $string;
     }
 }

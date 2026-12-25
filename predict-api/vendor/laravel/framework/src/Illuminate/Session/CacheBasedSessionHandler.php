@@ -1,0 +1,103 @@
+<?php
+
+namespace Illuminate\Session;
+
+use Illuminate\Contracts\Cache\Repository as CacheContract;
+use RuntimeException;
+use SessionHandlerInterface;
+
+class CacheBasedSessionHandler implements SessionHandlerInterface
+{
+    /**
+     * The cache repository instance.
+     *
+     * @var \Illuminate\Contracts\Cache\Repository
+     */
+    protected $cache;
+
+    /**
+     * Create a new cache driven handler instance.
+     *
+     * @param  int  $minutes  The number of minutes to store the data in the cache.
+     */
+    public function __construct(
+        CacheContract $cache,
+        protected $minutes,
+    ) {
+        $this->cache = $cache;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function open($savePath, $sessionName): bool
+    {
+        return true;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function close(): bool
+    {
+        return true;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function create_sid(): string
+    {
+        return session_create_id() ?: throw new RuntimeException('Unable to create a session ID.');
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validateId($id): bool
+    {
+        return $this->cache->has($id);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function read($sessionId): string
+    {
+        return $this->cache->get($sessionId, '');
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function write($sessionId, $data): bool
+    {
+        return $this->cache->put($sessionId, $data, $this->minutes * 60);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function destroy($sessionId): bool
+    {
+        return $this->cache->forget($sessionId);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function gc($lifetime): int
+    {
+        return 0;
+    }
+
+    /**
+     * Get the underlying cache repository.
+     *
+     * @return \Illuminate\Contracts\Cache\Repository
+     */
+    public function getCache()
+    {
+        return $this->cache;
+    }
+}

@@ -1,6 +1,149 @@
 CHANGELOG
 =========
 
+8.2
+---
+
+ * Add `#[RecoverableAttribute]` to declare the exceptions of a controller attribute that are passed to the controller parameter typed to receive them instead of being thrown
+ * Make `#[RateLimit]`, `#[Lock]` and `#[IsSignatureValid]` recoverable, so a controller can receive a `RateLimitExceededException`, `LockConflictedException` or `SignedUriException`
+ * Add `ControllerArgumentsEvent::getControllerReflector()`
+ * Return an HTTP 204 response for controllers with a `void` return type
+ * Add `Store::clear()` to remove all the entries of the HTTP cache store
+ * Add the `lint:expressions` command to lint the expressions of controller attributes and the ones listed in the configuration
+ * Log exceptions whose HTTP status code is below 500 (client errors) at the `warning` level instead of `error`
+ * Answer a scheme redirect from `RouterListener` itself, so that no other listener runs on a request whose route is not served over the requested scheme
+ * Add the `cache_status` option to `HttpCache` to emit the RFC 9211 `Cache-Status` header
+ * Add `#[AsControllerAttributeListener]` attribute to declare event listeners for controller attributes
+ * Add the `$expiration` argument to `FragmentUriGenerator::__construct()` and sign fragment URIs with a 5-year expiration by default
+ * Add `Profile::hasDump()` to track profiles with dump
+ * Dispatch `RateLimitExceededEvent` from `RateLimitAttributeListener` when the `#[RateLimit]` attribute rejects a request
+ * Seed the query bag from the `_query` route default when a route is matched
+ * Deserialize the query parameter named by `#[MapQueryString(key:)]` as JSON when it holds a string
+ * Prefix the property path to each violation message reported by `RequestPayloadValueResolver`
+ * Add `SourceValueResolverInterface` to let a value resolver stage a raw value for the resolvers that follow it, so `#[MapQueryParameter]` accepts any type another resolver can build
+ * Deprecate the `HIncludeFragmentRenderer` class, use the `EsiFragmentRenderer` or `InlineFragmentRenderer`, or Symfony UX Turbo, instead
+ * Allow union and intersection type-hints when autowiring controller arguments
+ * Add the `$excludedPaths` and `$excludedHttpCodes` arguments to `ProfilerListener::__construct()` to skip profiling some requests
+ * Make `#[MapRequestPayload]` decode any media type carrying a structured syntax suffix with the encoder of that suffix, e.g. `application/vnd.api+json` with the `json` encoder
+ * Add the `$exposeHeaders` and `$if` arguments to `#[RateLimit]`, and the `$expressionLanguage` argument to `RateLimitAttributeListener`
+ * Instantiate on demand the bundles that have nothing to do when the kernel boots
+ * Add `PaymentRequiredHttpException`, `RequestTimeoutHttpException`, `ContentTooLargeHttpException`, `RangeNotSatisfiableHttpException`, `ExpectationFailedHttpException`, `FailedDependencyHttpException`, `TooEarlyHttpException`, `UnavailableForLegalReasonsHttpException` and `NotImplementedHttpException`
+ * Make `HttpClientKernel` forward the responses that carry the RFC 10036 `Incremental: ?1` header without buffering them
+ * Consume the tokens of `#[RateLimit]` before resolving the controller arguments when its key does not read them
+ * Add the `#[Lock]` attribute and `ConcurrentRequestHttpException` to reject or delay concurrent requests to a controller, with `{name}` placeholders in the key to read request attributes
+ * Apply the `#[Cache]` attribute to 308 responses
+ * Treat 308 responses like 301 ones in `ResponseCacheStrategy`
+ * Add `LockValueResolver` to inject the lock acquired by `#[Lock]` into the `LockInterface` and `SharedLockInterface` controller arguments
+ * Allow `{name}` placeholders in the key of `#[RateLimit]` to read request attributes
+ * Add the `$map` argument to `#[Serialize]` and the `$objectMapper` argument to `SerializeControllerResultAttributeListener` to map controller results with the object mapper before serializing them
+ * Add the `$stream` argument to `#[Serialize]` and the `$streamWriter` and `$typeResolver` arguments to `SerializeControllerResultAttributeListener` to stream controller results as JSON with the stream writer
+ * Add `RateLimitValueResolver` to inject the rate limit consumed by `#[RateLimit]` into the `RateLimit` controller arguments
+ * Add the `$target` argument to `#[Cache]` to set the targeted cache directives defined by RFC 9213, e.g. `CDN-Cache-Control`
+ * Add the `$logger` argument to `InlineFragmentRenderer::__construct()` to log the exception thrown by a fragment before rendering its `alt` URI
+ * Show previous exceptions in the profiler instead of cutting them
+ * Allow extending `#[RateLimit]` and `#[Lock]` to preset the arguments shared by several controllers
+
+8.1
+---
+
+ * Add `setNonce()` to `DumpDataCollector` to forward CSP nonces to every `HtmlDumper` it instantiates
+ * Add `#[MapRequestHeader]` to map a header from `Request` to a controller argument
+ * Add `hasErrors()` method to `Profile` to track profiles with errors (exceptions or error-level logs)
+ * Validate typed route parameters before calling controllers and return an HTTP error when an invalid value is provided
+ * Add `ControllerAttributeEvent` et al. to dispatch events named after controller attributes
+ * Add support for `UploadedFile` when using `MapRequestPayload`
+ * Add support for bundles as compiler pass
+ * Add support for `SOURCE_DATE_EPOCH` environment variable
+ * Add property `$controllerMetadata` to several kernel events to give listeners access to controller metadata
+ * Add `Request` attribute `_controller_attributes` to decouple controller attributes from their source code
+ * Return attributes as a flat list when using `Controller[Arguments]Event::getAttributes('*')`
+ * Pass `request` and `args` variables to `Cache` attribute expressions containing the `Request` object and controller arguments
+ * Allow using closures with the `Cache` attribute
+ * Allow setting a condition when the `Cache` attribute should be applied
+ * Add `ControllerEvent::evaluate()` et al. to help with evaluating expressions or closures in controller attributes
+ * Deprecate passing a non-flat list of attributes to `ControllerEvent::setController()` and `ControllerArgumentsEvent::setController()`
+ * Deprecate the `Symfony\Component\HttpKernel\DependencyInjection\Extension` class, use the parent `Symfony\Component\DependencyInjection\Extension\Extension` class instead
+ * Allow using Expression or \Closure for `validationGroups` in `#[MapRequestPayload]` and `#[MapQueryString]`
+ * Deprecate passing a `ControllerArgumentsEvent` to the `ViewEvent` constructor; pass a `ControllerArgumentsMetadata` instead
+ * Support variadic argument with `#[MapRequestPayload]`
+ * Add `#[Serialize]` to serialize values returned by controllers
+ * Add argument `$mapWhenEmpty` to `MapQueryString` and `MapRequestPayload` for always attempting denormalization with empty query and request payload
+ * Deprecate `Bundle::registerCommands()`, use the `#[AsCommand]` attribute or the `console.command` service tag instead of overriding this method
+ * Deprecate `BundleInterface`, use the one from the DependencyInjection component instead
+ * Deprecate `MergeExtensionConfigurationPass`, use the one from the DependencyInjection component instead
+ * Deprecate `FileLocator`, use the one from the DependencyInjection component instead
+ * Add `#[RateLimit]` attribute to declaratively enforce rate limiting on controllers.
+ * Deprecate `ServicesResetter`, `ServicesResetterInterface`, and `ResettableServicePass`, use the ones from the DependencyInjection component instead
+
+8.0
+---
+
+ * Remove `AddAnnotatedClassesToCachePass`
+ * Remove `Extension::getAnnotatedClassesToCompile()` and `Extension::addAnnotatedClassesToCompile()`
+ * Remove `Kernel::getAnnotatedClassesToCompile()` and `Kernel::setAnnotatedClassCache()`
+ * Make `ServicesResetter` class `final`
+ * Add argument `$logChannel` to `ErrorListener::logException()`
+ * Add argument `$event` to `DumpListener::configure()`
+ * Replace `__sleep/wakeup()` by `__(un)serialize()` on kernels and data collectors
+ * Add method `getShareDir()` to `KernelInterface`
+
+7.4
+---
+
+ * Add support for the `QUERY` HTTP method
+ * Deprecate implementing `__sleep/wakeup()` on kernels; use `__(un)serialize()` instead
+ * Deprecate implementing `__sleep/wakeup()` on data collectors; use `__(un)serialize()` instead
+ * Add `#[IsSignatureValid]` attribute to validate URI signatures
+ * Make `Profile` final and `Profiler::__sleep()` internal
+ * Collect the application runner class
+ * Allow configuring `DumpListener` to use a different dumper when CLI profiling is enabled
+
+7.3
+---
+
+ * Record a `waiting` trace in the `HttpCache` when the cache had to wait for another request to finish
+ * Add `$key` argument to `#[MapQueryString]` that allows using a specific key for argument resolving
+ * Support `Uid` in `#[MapQueryParameter]`
+ * Add `ServicesResetterInterface`, implemented by `ServicesResetter`
+ * Allow configuring the logging channel per type of exceptions in ErrorListener
+
+7.2
+---
+
+ * Remove `@internal` flag and add `@final` to `ServicesResetter`
+ * Add support for `SYMFONY_DISABLE_RESOURCE_TRACKING` env var
+ * Add support for configuring trusted proxies/headers/hosts via env vars
+
+7.1
+---
+
+ * Add method `isKernelTerminating()` to `ExceptionEvent` that allows to check if an exception was thrown while the kernel is being terminated
+ * Add `HttpException::fromStatusCode()`
+ * Add `$validationFailedStatusCode` argument to `#[MapQueryParameter]` that allows setting a custom HTTP status code when validation fails
+ * Add `NearMissValueResolverException` to let value resolvers report when an argument could be under their watch but failed to be resolved
+ * Add `$type` argument to `#[MapRequestPayload]` that allows mapping a list of items
+ * The `Extension` class is marked as internal, extend the `Extension` class from the DependencyInjection component instead
+ * Deprecate `Extension::addAnnotatedClassesToCompile()`
+ * Deprecate `AddAnnotatedClassesToCachePass`
+ * Deprecate the `setAnnotatedClassCache()` and `getAnnotatedClassesToCompile()` methods of the `Kernel` class
+ * Add `#[MapUploadedFile]` attribute to fetch, validate, and inject uploaded files into controller arguments
+
+7.0
+---
+
+ * Add argument `$reflector` to `ArgumentResolverInterface::getArguments()` and `ArgumentMetadataFactoryInterface::createArgumentMetadata()`
+ * Remove `ArgumentValueResolverInterface`, use `ValueResolverInterface` instead
+ * Remove `StreamedResponseListener`
+ * Remove `AbstractSurrogate::$phpEscapeMap`
+ * Remove `HttpKernelInterface::MASTER_REQUEST`
+ * Remove `terminate_on_cache_hit` option from `HttpCache`
+ * Require explicit argument when calling `ConfigDataCollector::setKernel()`, `RouterListener::setCurrentRequest()`
+ * Remove `Kernel::stripComments()`
+ * Remove `FileLinkFormatter`, use `FileLinkFormatter` from the ErrorHandler component instead
+ * Remove `UriSigner`, use `UriSigner` from the HttpFoundation component instead
+ * Add argument `$buildDir` to `WarmableInterface`
+ * Add argument `$filter` to `Profiler::find()` and `FileProfilerStorage::find()`
+
 6.4
 ---
 

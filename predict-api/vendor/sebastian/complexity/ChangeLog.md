@@ -2,11 +2,11 @@
 
 All notable changes are documented in this file using the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
 
-## [6.0.0] - 2026-02-06
+## [5.0.1] - 2026-12-15
 
-### Removed
+### Fixed
 
-* This component is no longer supported on PHP 8.3
+* Methods of enumerations are not processed correctly
 
 ## [5.0.0] - 2025-02-07
 
@@ -84,7 +84,7 @@ All notable changes are documented in this file using the [Keep a CHANGELOG](htt
 
 * Initial release
 
-[6.0.0]: https://github.com/sebastianbergmann/complexity/compare/5.0...6.0.0
+[5.0.1]: https://github.com/sebastianbergmann/complexity/compare/5.0.0...5.0.1
 [5.0.0]: https://github.com/sebastianbergmann/complexity/compare/4.0...5.0.0
 [4.0.1]: https://github.com/sebastianbergmann/complexity/compare/4.0.0...4.0.1
 [4.0.0]: https://github.com/sebastianbergmann/complexity/compare/3.2...4.0.0

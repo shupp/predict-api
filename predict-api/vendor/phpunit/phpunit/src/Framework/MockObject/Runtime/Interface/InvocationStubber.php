@@ -14,9 +14,6 @@ use PHPUnit\Framework\MockObject\Runtime\PropertyHook;
 use PHPUnit\Framework\MockObject\Stub\Stub;
 use Throwable;
 
-/**
- * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
- */
 interface InvocationStubber
 {
     /**
@@ -27,6 +24,43 @@ interface InvocationStubber
      * @return $this
      */
     public function method(Constraint|PropertyHook|string $constraint): self;
+
+    /**
+     * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+     *
+     * @param non-empty-string $id
+     *
+     * @return $this
+     */
+    public function id(string $id): self;
+
+    /**
+     * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+     *
+     * @param non-empty-string $id
+     *
+     * @return $this
+     */
+    public function after(string $id): self;
+
+    /**
+     * Named arguments passed to this method refer to the parameters of the configured method,
+     * not to a parameter of this method. This is why this method, and therefore this interface,
+     * is not annotated with no-named-arguments while all other methods of this interface are.
+     *
+     * @see https://github.com/sebastianbergmann/phpunit/issues/6163
+     * @see https://github.com/sebastianbergmann/phpunit/issues/7221
+     *
+     * @return $this
+     */
+    public function with(mixed ...$arguments): self;
+
+    /**
+     * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
+     *
+     * @return $this
+     */
+    public function withAnyParameters(): self;
 
     /**
      * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
@@ -57,15 +91,6 @@ interface InvocationStubber
      * @return $this
      */
     public function willReturnMap(array $valueMap): self;
-
-    /**
-     * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
-     *
-     * @param array<int, array<int, mixed>> $valueMap
-     *
-     * @return $this
-     */
-    public function willReturnStrictMap(array $valueMap): self;
 
     /**
      * @no-named-arguments Parameter names are not covered by the backward compatibility promise for PHPUnit
@@ -101,6 +126,4 @@ interface InvocationStubber
      * @return $this
      */
     public function willThrowException(Throwable $exception): self;
-
-    public function seal(): void;
 }

@@ -36,7 +36,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
     /**
      * @var MessageCatalogueInterface[]
      */
-    protected $catalogues = [];
+    protected array $catalogues = [];
 
     private string $locale;
 
@@ -54,36 +54,40 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
 
     private MessageFormatterInterface $formatter;
 
-    private ?string $cacheDir;
-
-    private bool $debug;
-
-    private array $cacheVary;
-
     private ?ConfigCacheFactoryInterface $configCacheFactory;
 
-    private array $parentLocales;
-
     private bool $hasIntlFormatter;
+
+    private LocaleFallbackProvider $localeFallbackProvider;
+
+    /**
+     * @var array<string, string|int|float|TranslatableInterface>
+     */
+    private array $globalParameters = [];
+
+    /**
+     * @var array<string, array<string, string|int|float>>
+     */
+    private array $globalTranslatedParameters = [];
 
     /**
      * @throws InvalidArgumentException If a locale contains invalid characters
      */
-    public function __construct(string $locale, ?MessageFormatterInterface $formatter = null, ?string $cacheDir = null, bool $debug = false, array $cacheVary = [])
-    {
+    public function __construct(
+        string $locale,
+        ?MessageFormatterInterface $formatter = null,
+        private ?string $cacheDir = null,
+        private bool $debug = false,
+        private array $cacheVary = [],
+    ) {
         $this->setLocale($locale);
 
         $this->formatter = $formatter ??= new MessageFormatter();
-        $this->cacheDir = $cacheDir;
-        $this->debug = $debug;
-        $this->cacheVary = $cacheVary;
         $this->hasIntlFormatter = $formatter instanceof IntlFormatterInterface;
+        $this->localeFallbackProvider = new LocaleFallbackProvider();
     }
 
-    /**
-     * @return void
-     */
-    public function setConfigCacheFactory(ConfigCacheFactoryInterface $configCacheFactory)
+    public function setConfigCacheFactory(ConfigCacheFactoryInterface $configCacheFactory): void
     {
         $this->configCacheFactory = $configCacheFactory;
     }
@@ -92,10 +96,8 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
      * Adds a Loader.
      *
      * @param string $format The name of the loader (@see addResource())
-     *
-     * @return void
      */
-    public function addLoader(string $format, LoaderInterface $loader)
+    public function addLoader(string $format, LoaderInterface $loader): void
     {
         $this->loaders[$format] = $loader;
     }
@@ -106,11 +108,9 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
      * @param string $format   The name of the loader (@see addLoader())
      * @param mixed  $resource The resource name
      *
-     * @return void
-     *
      * @throws InvalidArgumentException If the locale contains invalid characters
      */
-    public function addResource(string $format, mixed $resource, string $locale, ?string $domain = null)
+    public function addResource(string $format, mixed $resource, string $locale, ?string $domain = null): void
     {
         $domain ??= 'messages';
 
@@ -119,17 +119,19 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
 
         $this->resources[$locale][] = [$format, $resource, $domain];
 
-        if (\in_array($locale, $this->fallbackLocales)) {
-            $this->catalogues = [];
-        } else {
-            unset($this->catalogues[$locale]);
+        $this->globalTranslatedParameters = [];
+        // Loaded catalogues hold their own copies of explicit and implicit fallbacks.
+        foreach ($this->catalogues as $loadedLocale => $catalogue) {
+            do {
+                if ($locale === $catalogue->getLocale()) {
+                    unset($this->catalogues[$loadedLocale]);
+                    break;
+                }
+            } while ($catalogue = $catalogue->getFallbackCatalogue());
         }
     }
 
-    /**
-     * @return void
-     */
-    public function setLocale(string $locale)
+    public function setLocale(string $locale): void
     {
         $this->assertValidLocale($locale);
         $this->locale = $locale;
@@ -145,30 +147,37 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
      *
      * @param string[] $locales
      *
-     * @return void
-     *
      * @throws InvalidArgumentException If a locale contains invalid characters
      */
-    public function setFallbackLocales(array $locales)
+    public function setFallbackLocales(array $locales): void
     {
-        // needed as the fallback locales are linked to the already loaded catalogues
-        $this->catalogues = [];
-
-        foreach ($locales as $locale) {
-            $this->assertValidLocale($locale);
+        if ($this->fallbackLocales === $locales) {
+            return;
         }
 
+        $this->localeFallbackProvider = new LocaleFallbackProvider($locales);
         $this->fallbackLocales = $this->cacheVary['fallback_locales'] = $locales;
+        $this->catalogues = [];
+        $this->globalTranslatedParameters = [];
     }
 
     /**
-     * Gets the fallback locales.
-     *
      * @internal
      */
     public function getFallbackLocales(): array
     {
         return $this->fallbackLocales;
+    }
+
+    public function addGlobalParameter(string $id, string|int|float|TranslatableInterface $value): void
+    {
+        $this->globalParameters[$id] = $value;
+        $this->globalTranslatedParameters = [];
+    }
+
+    public function getGlobalParameters(): array
+    {
+        return $this->globalParameters;
     }
 
     public function trans(?string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string
@@ -190,7 +199,51 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
             }
         }
 
-        $parameters = array_map(fn ($parameter) => $parameter instanceof TranslatableInterface ? $parameter->trans($this, $locale) : $parameter, $parameters);
+        foreach ($parameters as $key => $value) {
+            if ($value instanceof TranslatableInterface) {
+                $parameters[$key] = $value->trans($this, $locale);
+            }
+        }
+
+        if (null === $globalParameters = &$this->globalTranslatedParameters[$locale]) {
+            $globalParameters = $translatables = $changed = [];
+            foreach ($this->globalParameters as $key => $value) {
+                if ($value instanceof TranslatableInterface) {
+                    $translatables[$key] = $value;
+                } else {
+                    $globalParameters[$key] = $value;
+                }
+            }
+
+            try {
+                // Nested translations see the values of the previous pass, so the registration order does not matter
+                for ($i = 0; $translatables && $i <= \count($translatables); ++$i) {
+                    $translated = $globalParameters;
+                    $changed = [];
+                    foreach ($translatables as $key => $value) {
+                        if (($globalParameters[$key] ?? null) !== $translated[$key] = $value->trans($this, $locale)) {
+                            $changed[$key] = $key;
+                        }
+                    }
+                    $globalParameters = $translated;
+
+                    if (!$changed) {
+                        break;
+                    }
+                }
+            } catch (\Throwable $e) {
+                unset($this->globalTranslatedParameters[$locale]);
+
+                throw $e;
+            }
+
+            // Values that still change after one pass per global come from circular references
+            $globalParameters = $changed + $globalParameters;
+        }
+
+        if ($globalParameters) {
+            $parameters += $globalParameters;
+        }
 
         $len = \strlen(MessageCatalogue::INTL_DOMAIN_SUFFIX);
         if ($this->hasIntlFormatter
@@ -233,10 +286,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         return $this->loaders;
     }
 
-    /**
-     * @return void
-     */
-    protected function loadCatalogue(string $locale)
+    protected function loadCatalogue(string $locale): void
     {
         if (null === $this->cacheDir) {
             $this->initializeCatalogue($locale);
@@ -245,10 +295,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         }
     }
 
-    /**
-     * @return void
-     */
-    protected function initializeCatalogue(string $locale)
+    protected function initializeCatalogue(string $locale): void
     {
         $this->assertValidLocale($locale);
 
@@ -340,7 +387,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
 
     private function getCatalogueCachePath(string $locale): string
     {
-        return $this->cacheDir.'/catalogue.'.$locale.'.'.strtr(substr(base64_encode(hash('sha256', serialize($this->cacheVary), true)), 0, 7), '/', '_').'.php';
+        return $this->cacheDir.'/catalogue.'.$locale.'.'.strtr(substr(base64_encode(hash('xxh128', serialize($this->cacheVary), true)), 0, 7), '/', '_').'.php';
     }
 
     /**
@@ -382,62 +429,19 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         }
     }
 
-    /**
-     * @return array
-     */
-    protected function computeFallbackLocales(string $locale)
+    protected function computeFallbackLocales(string $locale): array
     {
-        $this->parentLocales ??= json_decode(file_get_contents(__DIR__.'/Resources/data/parents.json'), true);
-
-        $originLocale = $locale;
-        $locales = [];
-
-        while ($locale) {
-            $parent = $this->parentLocales[$locale] ?? null;
-
-            if ($parent) {
-                $locale = 'root' !== $parent ? $parent : null;
-            } elseif (\function_exists('locale_parse')) {
-                $localeSubTags = locale_parse($locale);
-                $locale = null;
-                if (1 < \count($localeSubTags)) {
-                    array_pop($localeSubTags);
-                    $locale = locale_compose($localeSubTags) ?: null;
-                }
-            } elseif ($i = strrpos($locale, '_') ?: strrpos($locale, '-')) {
-                $locale = substr($locale, 0, $i);
-            } else {
-                $locale = null;
-            }
-
-            if (null !== $locale) {
-                $locales[] = $locale;
-            }
-        }
-
-        foreach ($this->fallbackLocales as $fallback) {
-            if ($fallback === $originLocale) {
-                continue;
-            }
-
-            $locales[] = $fallback;
-        }
-
-        return array_unique($locales);
+        return $this->localeFallbackProvider->computeFallbackLocales($locale);
     }
 
     /**
      * Asserts that the locale is valid, throws an Exception if not.
      *
-     * @return void
-     *
      * @throws InvalidArgumentException If the locale contains invalid characters
      */
-    protected function assertValidLocale(string $locale)
+    protected function assertValidLocale(string $locale): void
     {
-        if (!preg_match('/^[a-z0-9@_\\.\\-]*$/i', $locale)) {
-            throw new InvalidArgumentException(\sprintf('Invalid "%s" locale.', $locale));
-        }
+        LocaleFallbackProvider::validateLocale($locale);
     }
 
     /**

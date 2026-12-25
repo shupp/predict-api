@@ -12,7 +12,7 @@
 namespace Symfony\Component\HttpKernel\CacheWarmer;
 
 /**
- * Interface for classes able to warm up the cache.
+ * Fills a cache before the app needs it.
  *
  * @author Fabien Potencier <fabien@symfony.com>
  */
@@ -25,8 +25,6 @@ interface CacheWarmerInterface extends WarmableInterface
      *
      * A warmer should return true if the cache can be
      * generated incrementally and on-demand.
-     *
-     * @return bool
      */
-    public function isOptional();
+    public function isOptional(): bool;
 }

@@ -41,25 +41,15 @@ abstract class AbstractSessionListener implements EventSubscriberInterface, Rese
     public const NO_AUTO_CACHE_CONTROL_HEADER = 'Symfony-Session-NoAutoCacheControl';
 
     /**
+     * @param array<string, mixed> $sessionOptions
+     *
      * @internal
      */
-    protected ?ContainerInterface $container;
-
-    private bool $debug;
-
-    /**
-     * @var array<string, mixed>
-     */
-    private array $sessionOptions;
-
-    /**
-     * @internal
-     */
-    public function __construct(?ContainerInterface $container = null, bool $debug = false, array $sessionOptions = [])
-    {
-        $this->container = $container;
-        $this->debug = $debug;
-        $this->sessionOptions = $sessionOptions;
+    public function __construct(
+        private ?ContainerInterface $container = null,
+        private bool $debug = false,
+        private array $sessionOptions = [],
+    ) {
     }
 
     /**
@@ -110,7 +100,7 @@ abstract class AbstractSessionListener implements EventSubscriberInterface, Rese
      */
     public function onKernelResponse(ResponseEvent $event): void
     {
-        if (!$event->isMainRequest() || (!$this->container->has('initialized_session') && !$event->getRequest()->hasSession())) {
+        if (!$event->isMainRequest()) {
             return;
         }
 
@@ -217,10 +207,19 @@ abstract class AbstractSessionListener implements EventSubscriberInterface, Rese
         if ($autoCacheControl) {
             $maxAge = $response->headers->hasCacheControlDirective('public') ? 0 : (int) $response->getMaxAge();
             $response
-                ->setExpires(new \DateTimeImmutable('+'.$maxAge.' seconds'))
+                ->setExpires(\DateTimeImmutable::createFromTimestamp(time() + $maxAge))
                 ->setPrivate()
                 ->setMaxAge($maxAge)
                 ->headers->addCacheControlDirective('must-revalidate');
+
+            // Fields like CDN-Cache-Control replace Cache-Control for the caches they target (RFC 9213).
+            // We overwrite these fields instead of removing them, so that a 304 also updates the copy a CDN may have stored before.
+            $cacheControl = $response->headers->get('Cache-Control');
+            foreach (array_keys($response->headers->allPreserveCase()) as $name) {
+                if (str_ends_with(strtolower($name), '-cache-control')) {
+                    $response->headers->set($name, $cacheControl);
+                }
+            }
         }
 
         if (!$event->getRequest()->attributes->get('_stateless', false)) {

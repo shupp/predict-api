@@ -43,11 +43,10 @@ class FileProfilerStorage implements ProfilerStorageInterface
     }
 
     /**
-     * @param \Closure|null $filter A filter to apply on the list of tokens
+     * @param-immediately-invoked-callable $filter
      */
-    public function find(?string $ip, ?string $url, ?int $limit, ?string $method, ?int $start = null, ?int $end = null, ?string $statusCode = null/* , \Closure $filter = null */): array
+    public function find(?string $ip, ?string $url, ?int $limit, ?string $method, ?int $start = null, ?int $end = null, ?string $statusCode = null, ?\Closure $filter = null): array
     {
-        $filter = 7 < \func_num_args() ? func_get_arg(7) : null;
         $file = $this->getIndexFilename();
 
         if (!file_exists($file)) {
@@ -74,7 +73,7 @@ class FileProfilerStorage implements ProfilerStorageInterface
                 continue;
             }
 
-            [$csvToken, $csvIp, $csvMethod, $csvUrl, $csvTime, $csvParent, $csvStatusCode, $csvVirtualType] = $values + [7 => null];
+            [$csvToken, $csvIp, $csvMethod, $csvUrl, $csvTime, $csvParent, $csvStatusCode, $csvVirtualType, $csvHasErrors, $hasDump] = $values + [7 => null, 8 => null, 9 => null];
             $csvTime = (int) $csvTime;
 
             $urlFilter = false;
@@ -86,11 +85,11 @@ class FileProfilerStorage implements ProfilerStorageInterface
                 continue;
             }
 
-            if (!empty($start) && $csvTime < $start) {
+            if ($start && $csvTime < $start) {
                 continue;
             }
 
-            if (!empty($end) && $csvTime > $end) {
+            if ($end && $csvTime > $end) {
                 continue;
             }
 
@@ -103,6 +102,8 @@ class FileProfilerStorage implements ProfilerStorageInterface
                 'parent' => $csvParent,
                 'status_code' => $csvStatusCode,
                 'virtual_type' => $csvVirtualType ?: 'request',
+                'has_errors' => (bool) $csvHasErrors,
+                'has_dump' => (bool) $hasDump,
             ];
 
             if ($filter && !$filter($profile)) {
@@ -117,10 +118,7 @@ class FileProfilerStorage implements ProfilerStorageInterface
         return array_values($result);
     }
 
-    /**
-     * @return void
-     */
-    public function purge()
+    public function purge(): void
     {
         $flags = \FilesystemIterator::SKIP_DOTS;
         $iterator = new \RecursiveDirectoryIterator($this->folder, $flags);
@@ -174,12 +172,14 @@ class FileProfilerStorage implements ProfilerStorageInterface
             'time' => $profile->getTime(),
             'status_code' => $profile->getStatusCode(),
             'virtual_type' => $profile->getVirtualType() ?? 'request',
+            'has_errors' => $profile->hasErrors(),
+            'has_dump' => $profile->hasDump(),
         ];
 
         $data = serialize($data);
 
         if (\function_exists('gzencode')) {
-            $data = gzencode($data, 3);
+            $data = gzencode($data, 1);
         }
 
         if (false === file_put_contents($file, $data, \LOCK_EX)) {
@@ -201,6 +201,8 @@ class FileProfilerStorage implements ProfilerStorageInterface
                 $profile->getParentToken(),
                 $profile->getStatusCode(),
                 $profile->getVirtualType() ?? 'request',
+                $profile->hasErrors() ? '1' : '0',
+                $profile->hasDump() ? '1' : '0',
             ], ',', '"', '\\');
             fclose($file);
 
@@ -283,10 +285,7 @@ class FileProfilerStorage implements ProfilerStorageInterface
         return '' === $line ? null : $line;
     }
 
-    /**
-     * @return Profile
-     */
-    protected function createProfileFromData(string $token, array $data, ?Profile $parent = null)
+    protected function createProfileFromData(string $token, array $data, ?Profile $parent = null): Profile
     {
         $profile = new Profile($token);
         $profile->setIp($data['ip']);
@@ -295,6 +294,8 @@ class FileProfilerStorage implements ProfilerStorageInterface
         $profile->setTime($data['time']);
         $profile->setStatusCode($data['status_code']);
         $profile->setVirtualType($data['virtual_type'] ?: 'request');
+        $profile->setHasErrors($data['has_errors'] ?? false);
+        $profile->setHasDump($data['has_dump'] ?? false);
         $profile->setCollectors($data['data']);
 
         if (!$parent && $data['parent']) {

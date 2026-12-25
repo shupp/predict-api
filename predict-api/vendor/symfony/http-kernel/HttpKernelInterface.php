@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * HttpKernelInterface handles a Request to convert it to a Response.
+ * Handles a Request to convert it to a Response.
  *
  * @author Fabien Potencier <fabien@symfony.com>
  */
@@ -23,12 +23,6 @@ interface HttpKernelInterface
 {
     public const MAIN_REQUEST = 1;
     public const SUB_REQUEST = 2;
-
-    /**
-     * @deprecated since symfony/http-kernel 5.3, use MAIN_REQUEST instead.
-     *             To ease the migration, this constant won't be removed until Symfony 7.0.
-     */
-    public const MASTER_REQUEST = self::MAIN_REQUEST;
 
     /**
      * Handles a Request to convert it to a Response.
