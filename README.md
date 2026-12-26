@@ -166,28 +166,6 @@ curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/refresh
 ```
 
 ---
-### POST /satellites/[id]/tle/backfill
-
-Backfill all historical TLEs from [celestrak](http://celestrak.com) for a given satellite.  __This should only be called once__.
-
-NOTE: it may take 10 seconds or so to complete.
-
-#### Parameters
-None
-
-#### Example URL
-```
-curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/backfill
-```
-
-#### Example Response
-```
-{
-  "status":"ok"
-}
-```
-
----
 ### GET /coordinates/[lat,lon]
 
 Returns position, current time offset, country code, and timezone id for a given set of coordinates in the format of longitude,latitude.

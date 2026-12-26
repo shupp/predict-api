@@ -112,9 +112,5 @@ refresh-iss-tle: ## Refresh the ISS TLE
 	@echo "Refreshing the ISS tle from CelesTrak ..."
 	curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/refresh | jq -r .
 
-backfill-iss-tles:  ## Backfill all ISS TLEs
-	@echo "Backfilling the ISS tle data from CelesTrak ..."
-	curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/backfill | jq -r .
-
 coordinates-%:  ## Get data on coordinates
 	curl -s http://localhost:8080/v2/coordinates/$(*) | jq -r .

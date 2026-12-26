@@ -78,7 +78,6 @@ class ApiTest extends TestCase
 
         // Handled by the controller: a CSRF failure would be a 419.
         $this->post('/v2/satellites/1/tle/refresh')->assertNotFound();
-        $this->post('/v2/satellites/1/tle/backfill')->assertNotFound();
     }
 
     public function test_coordinates(): void

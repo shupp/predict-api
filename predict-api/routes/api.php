@@ -20,7 +20,6 @@ Route::prefix('v2')->controller(ApiController::class)->group(function () {
     Route::get('/satellites/{id}', 'getSatellite');
     Route::get('/satellites/{id}/tle', 'getTle');
     Route::post('/satellites/{id}/tle/refresh', 'refreshTle');
-    Route::post('/satellites/{id}/tle/backfill', 'backfillTle');
     Route::get('/coordinates/{id}', 'coordinates');
     Route::get('/healthcheck', 'healthCheck');
 });
