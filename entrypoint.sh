@@ -4,10 +4,10 @@ ENV_FILE=/predict-api/.env
 
 # Set up defaults
 # See predict-api/.env.example
-APP_NAME=${APP_NAME:-Lumen}
+APP_NAME=${APP_NAME:-Predict API}
 APP_ENV=${APP_ENV:-local}
 APP_KEY=${APP_KEY}
-APP_DEBUG=${APP_DEBUG:-true}
+APP_DEBUG=${APP_DEBUG:-false}
 APP_URL=${APP_URL:-http://localhost}
 APP_TIMEZONE=${APP_TIMEZONE:-UTC}
 DB_CONNECTION=${DB_CONNECTION:-mysql}

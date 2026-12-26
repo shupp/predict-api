@@ -13,13 +13,14 @@ require_once 'Predict/Sat.php';
 
 class ApiController extends Controller
 {
+    // 2056-12-31 23:59:59 UTC, the last date Predict supports
+    const MAX_TIMESTAMP = 2745532799;
+
     protected $_satellites = array(
         '25544' => array(
             'name'          => 'iss',
             'id'            => 25544,
-            'tleUrl'        => 'http://www.celestrak.com/NORAD/elements/stations.txt',
-            'tleArchiveUrl' => 'http://www.celestrak.com/NORAD/archives/zarya.zip',
-            'defaultHeader' => 'ISS (ZARYA)'
+            'tleUrl'        => 'http://www.celestrak.com/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE'
         )
     );
 
@@ -150,16 +151,20 @@ class ApiController extends Controller
             $units = 'miles';
         }
         if (isset($params['timestamp']) && is_numeric($params['timestamp'])) {
-            $timestamp = int($params['timestamp']);
+            if ($params['timestamp'] < 0 || $params['timestamp'] > self::MAX_TIMESTAMP) {
+                return (new Response(json_encode(array('status' => 'error', 'message' => 'invalid timestamp')), 400))
+                    ->header('Content-Type', 'application/json');
+            }
+            $timestamp = (int) $params['timestamp'];
+            $daynum    = \Predict_Time::unix2daynum($timestamp);
         } else {
             $timestamp = time();
+            $daynum    = \Predict_Time::get_current_daynum();
         }
 
-        $timestamp = time();
         $tle = $this->_getTleByDate($id, $timestamp);
         $sat = new \Predict_Sat($tle);
 
-        $daynum         = \Predict_Time::get_current_daynum();
         $solar_vector   = new \Predict_Vector();
         $solar_geodetic = new \Predict_Geodetic();
         \Predict_Solar::Calculate_Solar_Position($daynum, $solar_vector);
@@ -243,75 +248,6 @@ class ApiController extends Controller
             ->header('Content-Type', 'application/json');
     }
 
-    public function backfillTle($id) {
-        if (!isset($this->_satellites[$id])) {
-            return (new Response("", 404))
-                ->header('Content-Type', 'application/json');
-        }
-
-        // Fetch zip contents
-        $sat = $this->_satellites[$id];
-
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $sat['tleArchiveUrl']);
-        curl_setopt($ch, CURLOPT_HEADER, 0);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-        $results = curl_exec($ch);
-        curl_close($ch);
-
-        if ($results === false) {
-            return (new Response(['error' => 'Unable to retrieve tle archive'], 500))
-                ->header('Content-Type', 'application/json');
-        }
-
-        // Unzip, which has to be done on the filesystem unfortunately
-        $uniq = uniqid();
-        $dirName = "/tmp/predict-api-" . $uniq;
-        $zipName = $dirName . ".zip";
-
-        $temp = fopen($zipName, "w+");
-        fwrite($temp, $results);
-        fclose($temp);
-
-        $zip = new \ZipArchive();
-        $zip->open($zipName);
-        $zip->extractTo($dirName);
-        $zip->close();
-
-        $urlParts = explode('/', $sat['tleArchiveUrl']);
-        $pathEnd = end($urlParts);
-        $txtName = $dirName . '/' . str_replace('.zip', '.txt', $pathEnd);
-
-        $contents = file_get_contents($txtName);
-
-        // Clean up temp files
-        unlink($zipName);
-        unlink($txtName);
-        rmdir($dirName);
-
-        // Insert into DB
-        $lines = explode("\r\n", $contents);
-
-        $currentLine = 0;
-        while ($currentLine < (count($lines) - 2)) {
-            $line1 = $lines[$currentLine];
-            $currentLine++;
-            $line2 = $lines[$currentLine];
-            $currentLine++;
-
-            $tle = new \Predict_TLE(
-                $sat['defaultHeader'],
-                $line1,
-                $line2
-            );
-            $this->_insertTleIntoDb($tle);
-        }
-
-        return (new Response(json_encode(array('status' => 'ok')), 201))
-            ->header('Content-Type', 'application/json');
-    }
-
     public function coordinates($id) {
         // Get params
         $coords = explode(',', $id);
@@ -369,8 +305,8 @@ class ApiController extends Controller
     public function healthCheck() {
         try {
             $results = app('db')->select("select count(*) as count from combined_shapefile_with_oceans;");
-            // This is a bit brittle, let's say above 430 for now
-            if ((int)$results[0]->count >= '430') {
+            // This is a bit brittle, but a fully loaded table has at least 430 rows for now
+            if ((int)$results[0]->count < 430) {
                 $payload = ['status' => 'error', 'message' => 'db not ready'];
                 return $payload;
             }

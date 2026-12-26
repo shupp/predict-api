@@ -1,0 +1,6 @@
+.git
+predict-api/.env
+predict-api/.phpunit.cache
+predict-api/bootstrap/cache/*.php
+predict-api/storage/logs/*.log
+predict-api/vendor

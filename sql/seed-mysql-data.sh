@@ -20,7 +20,7 @@ LIMIT=60 # Let's only wait for 60 seconds before bailing
 
 printf "Waiting for mysql service to be available ...\n"
 while [ $RETURN_CODE -ne 0 ] && [ $COUNT -lt $LIMIT ]; do
-    mysql -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} -e QUIT ${DB_NAME} >${OUTPUT_FILE} 2>&1
+    mariadb -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} -e QUIT ${DB_NAME} >${OUTPUT_FILE} 2>&1
     RETURN_CODE=$?
     COUNT=$((COUNT + 1))
 
@@ -42,7 +42,7 @@ fi
 
 # Expecting our files to be in .
 printf "Creating tables: \n"
-mysql -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} ${DB_NAME} < create-tables.sql >${OUTPUT_FILE} 2>&1
+mariadb -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} ${DB_NAME} < create-tables.sql >${OUTPUT_FILE} 2>&1
 RETURN_CODE=$?
 if [ ${RETURN_CODE} != 0 ] ; then
     printf "Unable to create tables: "
@@ -53,7 +53,7 @@ else
     printf "done.\n"
 fi
 printf "Populating tables: \n"
-mysql -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} ${DB_NAME} < ./data.sql >${OUTPUT_FILE} 2>&1
+mariadb -h ${DB_ADDR} -u ${DB_USER} -p${SECRET_DB_PASS} ${DB_NAME} < ./data.sql >${OUTPUT_FILE} 2>&1
 RETURN_CODE=$?
 if [ ${RETURN_CODE} != 0 ] ; then
     printf "Unable to populate tables: "

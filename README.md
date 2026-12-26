@@ -3,7 +3,7 @@
 ![LeafletJS Integration Example Image](examples/images/leafletjs.png?raw=true)
 
 
-PredictPHP is a REST API for the [Predict](https://github.com/shupp/Predict) library.  It is written in the [lumen](https://lumen.laravel.com) framework, and is available via docker container.  [TLE](https://en.wikipedia.org/wiki/Two-line_element_set) data is provided courtesy of [CelesTrak](http://celestrak.com).
+PredictPHP is a REST API for the [Predict](https://github.com/shupp/Predict) library.  It is written in the [Laravel](https://laravel.com) framework, and is available via docker container.  [TLE](https://en.wikipedia.org/wiki/Two-line_element_set) data is provided courtesy of [CelesTrak](http://celestrak.com).
 
 There is an example integration with [Leaflet](https://leafletjs.com) [here](examples/leafletjs) (see the image above).
 
@@ -60,6 +60,18 @@ Lastly, you can use a series of `make` targets to chain together starting up fro
 make up wait-until-api-ready open-map
 ```
 
+## Development
+
+PHP dependencies are not stored in git. `make build-api` installs them into the docker image, so you only need them locally for running the tests or for your editor. With PHP and [composer](https://getcomposer.org) installed:
+
+```
+make composer-install  # install the versions in composer.lock
+make test              # install, then run the unit tests
+make composer-update   # update dependencies and composer.lock
+```
+
+After changing dependencies, commit `composer.lock` and run `make build-api` again.
+
 ## Endpoints
 Below are the current endpoints supported.  Note that the API version is `2`, and paths will need to be prefixed with `/v2`.
 
@@ -95,6 +107,7 @@ Returns position, velocity, and other related information about a satellite for 
 | Name   | Description | Required | Default |
 | ------ | ----------- | -------- | ------- |
 | units | Whether to use `miles` or `kilometers` | no | `kilometers` |
+| timestamp | Unix timestamp to calculate the position for, through the year 2056. Uses the stored TLE closest to that time, so accuracy drops the further away that TLE is. | no | current time |
 
 #### Example URL
 ```
@@ -162,28 +175,6 @@ curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/refresh
   "header": "ISS (ZARYA)             ",
   "line1": "1 25544U 98067A   20143.56318382  .00000454  00000-0  16202-4 0  9994",
   "line2": "2 25544  51.6434 115.2941 0001418 343.5417 126.5978 15.49381561228046"
-}
-```
-
----
-### POST /satellites/[id]/tle/backfill
-
-Backfill all historical TLEs from [celestrak](http://celestrak.com) for a given satellite.  __This should only be called once__.
-
-NOTE: it may take 10 seconds or so to complete.
-
-#### Parameters
-None
-
-#### Example URL
-```
-curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/backfill
-```
-
-#### Example Response
-```
-{
-  "status":"ok"
 }
 ```
 

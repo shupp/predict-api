@@ -33,6 +33,15 @@ build-db: ## Build the predictphp/mariadb-timezone-data image
 build-no-cache: ## Build both containers with caching disabled
 	$(MAKE) build DOCKER_CACHE_ARG=--no-cache
 
+# Dependency and test targets, run on your machine (require php and composer).
+# The docker images don't need these: build-api installs its own dependencies.
+composer-install: ## Install the versions in composer.lock into predict-api/vendor
+	composer install --working-dir=predict-api
+composer-update: ## Update dependencies and composer.lock (rebuild the api image afterwards)
+	composer update --working-dir=predict-api
+test: composer-install ## Run the unit tests
+	composer test --working-dir=predict-api
+
 # Run targets
 up: ## Docker "up" the containers
 	DB_HOST=$(DB_HOST) \
@@ -111,10 +120,6 @@ wait-until-api-ready: ## Wait until the api is ready and the db is loaded
 refresh-iss-tle: ## Refresh the ISS TLE
 	@echo "Refreshing the ISS tle from CelesTrak ..."
 	curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/refresh | jq -r .
-
-backfill-iss-tles:  ## Backfill all ISS TLEs
-	@echo "Backfilling the ISS tle data from CelesTrak ..."
-	curl -s -X POST http://localhost:8080/v2/satellites/25544/tle/backfill | jq -r .
 
 coordinates-%:  ## Get data on coordinates
 	curl -s http://localhost:8080/v2/coordinates/$(*) | jq -r .
