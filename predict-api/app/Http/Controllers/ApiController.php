@@ -13,6 +13,9 @@ require_once 'Predict/Sat.php';
 
 class ApiController extends Controller
 {
+    // 2056-12-31 23:59:59 UTC, the last date Predict supports
+    const MAX_TIMESTAMP = 2745532799;
+
     protected $_satellites = array(
         '25544' => array(
             'name'          => 'iss',
@@ -148,16 +151,20 @@ class ApiController extends Controller
             $units = 'miles';
         }
         if (isset($params['timestamp']) && is_numeric($params['timestamp'])) {
-            $timestamp = int($params['timestamp']);
+            if ($params['timestamp'] < 0 || $params['timestamp'] > self::MAX_TIMESTAMP) {
+                return (new Response(json_encode(array('status' => 'error', 'message' => 'invalid timestamp')), 400))
+                    ->header('Content-Type', 'application/json');
+            }
+            $timestamp = (int) $params['timestamp'];
+            $daynum    = \Predict_Time::unix2daynum($timestamp);
         } else {
             $timestamp = time();
+            $daynum    = \Predict_Time::get_current_daynum();
         }
 
-        $timestamp = time();
         $tle = $this->_getTleByDate($id, $timestamp);
         $sat = new \Predict_Sat($tle);
 
-        $daynum         = \Predict_Time::get_current_daynum();
         $solar_vector   = new \Predict_Vector();
         $solar_geodetic = new \Predict_Geodetic();
         \Predict_Solar::Calculate_Solar_Position($daynum, $solar_vector);

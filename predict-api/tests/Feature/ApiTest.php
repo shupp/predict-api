@@ -48,6 +48,39 @@ class ApiTest extends TestCase
             ]);
     }
 
+    public function test_get_satellite_at_timestamp(): void
+    {
+        $tle = (object) [
+            'el_set_line_0' => 'ISS (ZARYA)',
+            'el_set_line_1' => self::LINE1,
+            'el_set_line_2' => self::LINE2,
+        ];
+        // The TLE nearest to the requested time must be looked up
+        DB::shouldReceive('select')->once()
+            ->withArgs(fn ($query, $bindings) => $bindings === [25544, 1560719431])
+            ->andReturn([$tle]);
+
+        $data = $this->get('/v2/satellites/25544?timestamp=1560719431')
+            ->assertOk()
+            ->assertJson(['timestamp' => 1560719431])
+            ->json();
+
+        $this->assertEqualsWithDelta(2458651.38230, $data['daynum'], 0.00001);
+        $this->assertEqualsWithDelta(-14.020, $data['latitude'], 0.01);
+        $this->assertEqualsWithDelta(-28.335, $data['longitude'], 0.01);
+        // In mid June the sun is overhead near the Tropic of Cancer
+        $this->assertEqualsWithDelta(23.4, $data['solar_lat'], 0.1);
+    }
+
+    public function test_out_of_range_timestamp_is_rejected(): void
+    {
+        foreach (['-5', '4294967295', '1e30'] as $timestamp) {
+            $this->get("/v2/satellites/25544?timestamp=$timestamp")
+                ->assertBadRequest()
+                ->assertExactJson(['status' => 'error', 'message' => 'invalid timestamp']);
+        }
+    }
+
     public function test_get_tle_as_json(): void
     {
         $this->mockTle();

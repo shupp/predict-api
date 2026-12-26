@@ -95,6 +95,7 @@ Returns position, velocity, and other related information about a satellite for 
 | Name   | Description | Required | Default |
 | ------ | ----------- | -------- | ------- |
 | units | Whether to use `miles` or `kilometers` | no | `kilometers` |
+| timestamp | Unix timestamp to calculate the position for, through the year 2056. Uses the stored TLE closest to that time, so accuracy drops the further away that TLE is. | no | current time |
 
 #### Example URL
 ```
