@@ -103,6 +103,29 @@ class ApiTest extends TestCase
             ->assertExactJson(['status' => 'error', 'message' => 'invalid coordinates']);
     }
 
+    public function test_healthcheck_is_ok_once_timezones_are_loaded(): void
+    {
+        DB::shouldReceive('select')->once()->andReturn([(object) ['count' => 430]]);
+
+        $this->get('/v2/healthcheck')->assertOk()->assertExactJson(['status' => 'ok']);
+    }
+
+    public function test_healthcheck_reports_not_ready_while_loading(): void
+    {
+        DB::shouldReceive('select')->once()->andReturn([(object) ['count' => 429]]);
+
+        $this->get('/v2/healthcheck')
+            ->assertExactJson(['status' => 'error', 'message' => 'db not ready']);
+    }
+
+    public function test_healthcheck_reports_db_error(): void
+    {
+        DB::shouldReceive('select')->once()->andThrow(new \PDOException('down'));
+
+        $this->get('/v2/healthcheck')
+            ->assertExactJson(['status' => 'error', 'message' => 'db error']);
+    }
+
     public function test_any_origin_is_allowed(): void
     {
         $this->get('/v2/satellites', ['Origin' => 'http://example.test'])

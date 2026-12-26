@@ -298,8 +298,8 @@ class ApiController extends Controller
     public function healthCheck() {
         try {
             $results = app('db')->select("select count(*) as count from combined_shapefile_with_oceans;");
-            // This is a bit brittle, let's say above 430 for now
-            if ((int)$results[0]->count >= '430') {
+            // This is a bit brittle, but a fully loaded table has at least 430 rows for now
+            if ((int)$results[0]->count < 430) {
                 $payload = ['status' => 'error', 'message' => 'db not ready'];
                 return $payload;
             }
