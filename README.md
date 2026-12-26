@@ -60,6 +60,18 @@ Lastly, you can use a series of `make` targets to chain together starting up fro
 make up wait-until-api-ready open-map
 ```
 
+## Development
+
+PHP dependencies are not stored in git. `make build-api` installs them into the docker image, so you only need them locally for running the tests or for your editor. With PHP and [composer](https://getcomposer.org) installed:
+
+```
+make composer-install  # install the versions in composer.lock
+make test              # install, then run the unit tests
+make composer-update   # update dependencies and composer.lock
+```
+
+After changing dependencies, commit `composer.lock` and run `make build-api` again.
+
 ## Endpoints
 Below are the current endpoints supported.  Note that the API version is `2`, and paths will need to be prefixed with `/v2`.
 

@@ -33,6 +33,15 @@ build-db: ## Build the predictphp/mariadb-timezone-data image
 build-no-cache: ## Build both containers with caching disabled
 	$(MAKE) build DOCKER_CACHE_ARG=--no-cache
 
+# Dependency and test targets, run on your machine (require php and composer).
+# The docker images don't need these: build-api installs its own dependencies.
+composer-install: ## Install the versions in composer.lock into predict-api/vendor
+	composer install --working-dir=predict-api
+composer-update: ## Update dependencies and composer.lock (rebuild the api image afterwards)
+	composer update --working-dir=predict-api
+test: composer-install ## Run the unit tests
+	composer test --working-dir=predict-api
+
 # Run targets
 up: ## Docker "up" the containers
 	DB_HOST=$(DB_HOST) \
